@@ -33,6 +33,28 @@ function useSetter(data: Data) {
   return { picker, setSetting };
 }
 
+export function QuickShortcuts({ data }: { data: Data }) {
+  const f = useFavs();
+  const { openJourney, openPlaces } = useStore();
+  const { picker, setSetting } = useSetter(data);
+  if (picker) return picker;
+  const go = (p: Place | undefined, which: 'home' | 'work') => (p ? openJourney(p) : setSetting(which));
+  return (
+    <nav className="shortcuts" aria-label="Shortcuts">
+        <button className="sc main" onClick={() => go(f.home, 'home')}>
+          <span className="sc-ico"><Home size={20} aria-hidden="true" /></span>
+          <span className="sc-text"><b>{f.home ? 'Get me home' : 'Set Home'}</b><small>{f.home ? f.home.name : 'One tap home, any time'}</small></span>
+        </button>
+        <button className="sc" onClick={() => go(f.work, 'work')} aria-label={f.work ? `Go to work: ${f.work.name}` : 'Set Work'}>
+          <span className="sc-ico"><Briefcase size={19} aria-hidden="true" /></span><b>Work</b>
+        </button>
+        <button className="sc" onClick={openPlaces}>
+          <span className="sc-ico"><Star size={19} aria-hidden="true" /></span><b>Places</b>
+        </button>
+      </nav>
+  );
+}
+
 export function QuickPanel({ data, nearbyLines }: { data: Data; nearbyLines: string[] }) {
   const f = useFavs();
   const plans = usePlans();
@@ -42,22 +64,9 @@ export function QuickPanel({ data, nearbyLines }: { data: Data; nearbyLines: str
   const issues = useIssues([...new Set([...yourLines, ...nearbyLines])]).filter((i) => i.now);
   const issueLines = new Set(issues.map((i) => i.line)).size;
   if (picker) return picker;
-  const go = (p: Place | undefined, which: 'home' | 'work') => (p ? openJourney(p) : setSetting(which));
   return (
     <>
-      <nav className="shortcuts" aria-label="Shortcuts">
-        <button className="sc main" onClick={() => go(f.home, 'home')}>
-          <span className="sc-ico"><Home size={20} aria-hidden="true" /></span>
-          <span className="sc-text"><b>{f.home ? 'Get me home' : 'Set Home'}</b><small>{f.home ? f.home.name : 'One tap home, any time'}</small></span>
-        </button>
-        <button className="sc" onClick={() => go(f.work, 'work')} aria-label={f.work ? `Go to work: ${f.work.name}` : 'Set Work'}>
-          <span className="sc-ico"><Briefcase size={19} aria-hidden="true" /></span><b>{f.work ? 'Work' : 'Set Work'}</b>
-        </button>
-        <button className="sc" onClick={openPlaces}>
-          <span className="sc-ico"><Star size={19} aria-hidden="true" /></span><b>Places</b>
-        </button>
-      </nav>
-
+      <h4 className="sec qexplore">Explore</h4>
       <div className="tiles">
         <button className="tile" onClick={() => openRoutes('day')}><MapIcon size={22} aria-hidden="true" /><span>All routes</span></button>
         <button className="tile" onClick={() => openRoutes('night')}><Moon size={22} aria-hidden="true" /><span>Night buses</span></button>

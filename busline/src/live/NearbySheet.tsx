@@ -9,7 +9,7 @@ import { loadRouteDetail, PlaceScreen, RouteScreen, VehicleScreen, useOperator, 
 import { JourneyScreen } from './journey';
 import { warmPlanner } from '../router/client';
 import { HomeExtras, UpdatesScreen } from './home';
-import { PlacesScreen, QuickPanel, RoutesScreen } from './quick';
+import { PlacesScreen, QuickPanel, QuickShortcuts, RoutesScreen } from './quick';
 import { loadPlans } from './plans';
 
 const HEADER_PX = 0; // no app header on the live map
@@ -261,11 +261,12 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry,
           </div>
           <div className="nband">
             <Drawer.Title className="nband-title">{q ? 'Search' : 'Nearby'}</Drawer.Title>
-            {!q && <span className="nband-meta">{time ? <><LiveIcon /> Live<span className="dot" aria-hidden="true" />{time}</> : 'Loading live times…'}</span>}
+            {!q && <span className="nband-meta">{time ? <><LiveIcon /> Live<span className="dot" aria-hidden="true" />{time}</> : stops?.length ? 'Loading live times…' : ''}</span>}
           </div>
           <div className="nlist" data-vaul-no-drag key={q ? "search" : "nearby"}>
             {q ? <SearchResults data={data} q={q} onPick={() => { setQ(''); setSnap(snaps[1]); }} /> : (
               <>
+                <QuickShortcuts data={data} />
                 {['denied', 'outside', 'unsupported', 'slow'].includes(locState) && (
                   <p className="notice"><MapPin size={16} aria-hidden="true" />
                     {locState === 'outside' ? 'You’re outside London, so this shows Trafalgar Square.'
@@ -279,13 +280,17 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry,
                     <button className="retry" onClick={retry}>Retry</button>
                   </div>
                 )}
-                {!pos && !error && <p className="empty">Getting your location…</p>}
-                {pos && !stops && !error && <p className="empty">Finding bus stops near you…</p>}
+                {!stops && !error && (
+                  <div className="skelwrap" role="status" aria-live="polite">
+                    <h4 className="sec">{pos ? 'Finding buses near you' : 'Finding where you are'}<span className="skeldots" aria-hidden="true"><i /><i /><i /></span></h4>
+                    {[0, 1, 2].map((k) => <div key={k} className="skelcard" aria-hidden="true"><span className="sk-badge" /><span className="sk-lines"><span /><span /></span><span className="sk-time" /></div>)}
+                  </div>
+                )}
                 {stops && !stops.length && <p className="empty">No bus stops within 400 m.</p>}
-                <QuickPanel data={data} nearbyLines={nearbyLines} />
                 <HomeExtras data={data} nearbyLines={nearbyLines} />
                 {cards.length > 0 && <h4 className="sec">Buses near you</h4>}
                 {cards.map((c) => <CardView key={c.line} card={c} />)}
+                <QuickPanel data={data} nearbyLines={nearbyLines} />
               </>
             )}
           </div>

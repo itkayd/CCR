@@ -36,17 +36,26 @@ export function useNearby(pos: LatLon | null) {
   const [attempt, setAttempt] = useState(0);
   const last = useRef<LatLon | null>(null);
   const lastAttempt = useRef(0);
+  // Each request gets a number; only the newest one may update the list. A small GPS
+  // refinement (under 120 m) doesn't start a new request, and it must NOT cancel the
+  // one in flight either, or the list never loads (this left phones on "Finding bus stops").
+  const seq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     if (!pos) return;
     if (last.current && distM(last.current, pos) < 120 && lastAttempt.current === attempt) return;
     last.current = pos;
     lastAttempt.current = attempt;
     setError(null);
-    let live = true;
-    getJSON<{ stops: NearbyStop[] }>(`/api/nearby?lat=${pos.lat}&lon=${pos.lon}`)
-      .then((d) => { if (live) { setStops(d.stops); setError(null); } })
-      .catch((e) => live && setError(String(e.message ?? e)));
-    return () => { live = false; };
+    const id = ++seq.current;
+    getJSON<{ stops: NearbyStop[] }>(`/api/nearby?lat=${pos.lat.toFixed(5)}&lon=${pos.lon.toFixed(5)}`)
+      .then((d) => { if (mounted.current && id === seq.current) { setStops(d.stops); setError(null); } })
+      .catch((e) => {
+        if (!mounted.current || id !== seq.current) return;
+        last.current = null; // let the next position (or Retry) try again
+        setError(String(e.message ?? e));
+      });
   }, [pos, attempt]);
   return { stops, error, retry: () => setAttempt((n) => n + 1) };
 }
