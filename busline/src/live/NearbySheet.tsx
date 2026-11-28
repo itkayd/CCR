@@ -4,12 +4,13 @@ import { Bus, Clock, MapPin, Navigation, Search, TramFront, X } from 'lucide-rea
 import { NEUTRAL } from '../lib/colour';
 import { colourAt, isTram, lineLabel, routeSort, TRAM_COLOUR, type Data } from '../lib/data';
 import { useStore } from '../store/store';
-import { distM, type Arrival, type LatLon, type LocState, type NearbyStop } from './api';
+import { distM, type Arrival, type LatLon, type LocState, type NearbyStation, type NearbyStop } from './api';
 import { loadRouteDetail, PlaceScreen, RouteScreen, VehicleScreen, useOperator, type RouteDetail } from './screens';
 import { JourneyScreen } from './journey';
 import { warmPlanner } from '../router/client';
 import { HomeExtras, UpdatesScreen } from './home';
 import { PlacesScreen, QuickPanel, QuickShortcuts, RoutesScreen } from './quick';
+import { StationsNearby } from './stations';
 import { loadPlans } from './plans';
 
 const HEADER_PX = 0; // no app header on the live map
@@ -210,9 +211,9 @@ function SearchResults({ data, q, onPick }: { data: Data; q: string; onPick: () 
   );
 }
 
-export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry, arrivals, updated }: {
+export function NearbySheet({ data, stopHub, pos, locState, stops, stations, error, retry, arrivals, updated }: {
   data: Data; stopHub: Map<string, string>; pos: LatLon | null; locState: LocState;
-  stops: NearbyStop[] | null; error: string | null; retry: () => void; arrivals: Arrival[] | null; updated: Date | null;
+  stops: NearbyStop[] | null; stations: NearbyStation[]; error: string | null; retry: () => void; arrivals: Arrival[] | null; updated: Date | null;
 }) {
   const { setSheetInset, stack } = useStore();
   const top = stack[stack.length - 1];
@@ -290,6 +291,7 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry,
                 <HomeExtras data={data} nearbyLines={nearbyLines} />
                 {cards.length > 0 && <h4 className="sec">Buses near you</h4>}
                 {cards.map((c) => <CardView key={c.line} card={c} />)}
+                <StationsNearby stations={stations} />
                 <QuickPanel data={data} nearbyLines={nearbyLines} />
               </>
             )}

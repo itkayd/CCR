@@ -2,12 +2,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CalendarClock, ChevronRight, Trash2 } from 'lucide-react';
 import { NEUTRAL } from '../lib/colour';
-import type { Data } from '../lib/data';
+import { badgeStyle, lineLabel, type Data } from '../lib/data';
 import { useStore } from '../store/store';
-import { deletePlan, describeWhen, leaveTime, recentRoutes, useIssues, usePlans, type Issue, type SavedPlan } from './plans';
+import { deletePlan, describeWhen, issueKind, leaveTime, recentRoutes, useIssues, usePlans, type Issue, type SavedPlan } from './plans';
 import { reminderSupport, enableReminders } from './reminders';
 
-const badgeColour = (data: Data, id: string) => { const r = data.routes.get(id); return r?.via[0] ? data.hubs.get(r.via[0])!.colour! : NEUTRAL; };
 /** "Today", "Tomorrow" or the weekday of a leave time. */
 const dayLabel = (t: number) => {
   const d = (x: number) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(x));
@@ -40,7 +39,7 @@ function PlanCard({ data, p, issues }: { data: Data; p: SavedPlan; issues: Issue
           <b>{p.title}</b>
           <small>{describeWhen(p)}{p.last ? <><span className="dot" />{p.last.minutes} min</> : ''}{p.remind ? <><span className="dot" />reminder on</> : ''}</small>
           <span className="rbadges">
-            {(p.last?.routes ?? []).slice(0, 6).map((r) => <span key={r} className="cbadge" style={{ background: badgeColour(data, r) }}>{r}</span>)}
+            {(p.last?.routes ?? []).slice(0, 6).map((r) => <span key={r} className="cbadge" style={badgeStyle(data, r)}>{lineLabel(r)}</span>)}
             {mine.length > 0 && <span className="issuechip"><AlertTriangle size={13} aria-hidden="true" /> Service change</span>}
           </span>
         </span>
@@ -113,14 +112,14 @@ export function UpdatesScreen({ data, nearbyLines }: { data: Data; nearbyLines: 
         {lines.length > 0 && !byLine.size && <p className="notice okbox">Good service on {lines.length === 1 ? 'this route' : `all ${lines.length} routes`}.</p>}
         {[...byLine].map(([line, list]) => (
           <article key={line} className="updcard">
-            <button className="updhead" onClick={() => openRoute(line)}>
-              <span className="nbadge" style={{ background: badgeColour(data, line) }}>{line}</span>
+            <button className="updhead" onClick={() => data.routes.has(line) && openRoute(line)} disabled={!data.routes.has(line)}>
+              <span className="nbadge" style={badgeStyle(data, line)}>{lineLabel(line)}</span>
               <b>{list.some((i) => i.now) ? 'Affected now' : 'Planned change'}</b>
               <ChevronRight size={18} aria-hidden="true" className="chev" />
             </button>
             {list.map((i, k) => (
               <div key={k} className={`upd${i.now ? ' now' : ''}`}>
-                <span className="upd-kind"><AlertTriangle size={13} aria-hidden="true" /> {i.kind ?? i.status}{i.from ? <><span className="dot" />{fmt(i.from)} – {fmt(i.to)}</> : ''}</span>
+                <span className="upd-kind"><AlertTriangle size={13} aria-hidden="true" /> {issueKind(i)}{i.from ? <><span className="dot" />{fmt(i.from)} – {fmt(i.to)}</> : ''}</span>
                 <p>{i.reason}</p>
               </div>
             ))}

@@ -591,3 +591,34 @@ button.busnow { border: 0; cursor: pointer; font: inherit; font-size: 12px; font
 .sc-text b { line-height: 1.15; }
 .sc-text small { font-size: 11.5px; }
 .qexplore { margin-top: 6px; }
+
+/* ---------------------------------------------------------------- trains */
+.cbadge.rail { display: inline-flex; align-items: center; gap: 3px; width: auto; padding: 0 7px; font-family: Overpass, system-ui, sans-serif; font-weight: 800; }
+.cbadge.rail svg { flex: none; }
+.cbadge.rail, .leg-body b .cbadge { flex: none; white-space: nowrap; max-width: none; }
+.platform { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 14px; }
+.platform b { font-weight: 800; }
+.fast.bus { background: color-mix(in srgb, #2F8A4E 16%, transparent); color: #24703F; }
+:root[data-theme="dark"] .fast.bus { color: #7FD39C; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fast.bus { color: #7FD39C; } }
+
+/* ---------------------------------------------------------------- trains near you */
+.stcard { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 16px; background: var(--surface); }
+.st-head { display: flex; align-items: center; gap: 10px; padding-bottom: 4px; }
+.st-ico { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 10px; background: var(--ink); color: var(--paper); }
+.st-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-name b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-name small { color: var(--muted); font-size: 12px; }
+.st-lines { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 55%; }
+.st-lines .cbadge { height: 20px; font-size: 11px; line-height: 21px; padding: 0 5px; }
+.st-row { display: flex; align-items: center; gap: 10px; min-height: 46px; border-top: 1px solid var(--rule); }
+.st-rail { width: 4px; align-self: stretch; margin: 8px 0; border-radius: 2px; flex: none; }
+.st-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-text b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-text small { color: var(--muted); font-size: 12px; }
+.st-eta { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+.st-eta b { font-size: 16px; font-weight: 800; }
+.st-eta small { color: var(--muted); font-size: 12px; }
+.st-note { margin: 4px 0 2px; color: var(--muted); font-size: 13px; }
+.st-head { flex-wrap: wrap; row-gap: 6px; }
+.st-lines { flex-basis: 100%; max-width: none; justify-content: flex-start; padding-left: 44px; }

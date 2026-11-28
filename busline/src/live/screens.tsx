@@ -9,7 +9,7 @@ import { loadOperators, loadStopsDb } from './stopsdb';
 import { buildCards, CardView, LiveIcon } from './NearbySheet';
 import { RouteIssues } from './home';
 import { share, toggleRoute, toggleStop, useFavs } from './favs';
-import { useIssues } from './plans';
+import { issueKind, useIssues } from './plans';
 
 // ---------------------------------------------------------------- data hooks
 export interface RouteDetail { id: string; a: string; b: string; dirs: { dir: string; to: string; stops: [string, string, string, number, number][] }[] }
@@ -406,7 +406,7 @@ function RouteStatus({ issues, rows }: { issues: StatusIssue[]; rows: { name: st
     const lo = hit.length ? Math.max(0, hit[0] - 1) : 0, hi = hit.length ? Math.min(rows.length - 1, hit[hit.length - 1] + 1) : -1;
     return (
       <article className={`statcard${i.now ? ' now' : ''}`}>
-        <h5><CircleAlert size={18} aria-hidden="true" /> {i.kind === 'PlannedWork' ? 'Planned works' : i.kind === 'RealTime' ? 'Disruption' : (i.kind ?? i.status).replace(/([a-z])([A-Z])/g, '$1 $2')}</h5>
+        <h5><CircleAlert size={18} aria-hidden="true" /> {issueKind(i)}</h5>
         {i.from && <small className="muted">{when(i)}</small>}
         <p>{i.reason}</p>
         {hit.length > 0 && hi - lo <= 14 && (

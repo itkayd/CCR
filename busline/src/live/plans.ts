@@ -111,3 +111,7 @@ export function useIssues(lines: string[]): Issue[] {
   const want = new Set(lines);
   return all.filter((i) => want.has(i.line));
 }
+
+/** TfL's category as words: "PlannedWork" → "Planned works", "RealTime" → "Disruption". */
+export const issueKind = (i: { kind: string | null; status: string }) =>
+  i.kind === 'PlannedWork' ? 'Planned works' : i.kind === 'RealTime' ? 'Disruption' : (i.kind ?? i.status).replace(/([a-z])([A-Z])/g, '$1 $2');

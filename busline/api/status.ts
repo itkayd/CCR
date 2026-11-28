@@ -7,7 +7,9 @@ interface LineStatus {
   validityPeriods?: { fromDate: string; toDate: string; isNow: boolean }[];
   disruption?: { category?: string; categoryDescription?: string; description?: string; affectedStops?: { naptanId?: string; id?: string }[] };
 }
-interface Line { id: string; lineStatuses: LineStatus[] }
+interface Line { id: string; modeName?: string; lineStatuses: LineStatus[] }
+/** bus routes are upper case ("N29"); trains keep TfL's ids ("victoria"); trams are "TRAM" */
+const lineKey = (l: Line) => (l.modeName === 'bus' ? l.id.toUpperCase() : l.id === 'tram' ? 'TRAM' : l.id);
 
 const tidy = (s = '') => s.replace(/\s+/g, ' ').trim();
 
@@ -15,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
   const want = new Set((new URL(request.url).searchParams.get('lines') ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean));
   try {
     // (detail=true takes ~40 s for every bus route; the plain feed already has reasons and dates)
-    const all = await tfl<Line[]>('/Line/Mode/bus/Status', {}, 15000);
+    const all = await tfl<Line[]>('/Line/Mode/bus,tube,dlr,overground,elizabeth-line,tram/Status', {}, 15000);
     const issues = all
       .filter((l) => !want.size || want.has(l.id.toUpperCase()))
       .flatMap((l) => l.lineStatuses
@@ -23,7 +25,7 @@ export async function GET(request: Request): Promise<Response> {
         .map((s) => {
           const period = s.validityPeriods?.[0];
           return {
-            line: l.id.toUpperCase(),
+            line: lineKey(l),
             status: s.statusSeverityDescription,
             kind: s.disruption?.categoryDescription ?? null,
             reason: tidy(s.reason ?? s.disruption?.description),

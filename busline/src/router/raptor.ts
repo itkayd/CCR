@@ -12,8 +12,17 @@
 export interface Network {
   stops: { id: string[]; name: string[]; letter: string[]; lat: number[]; lon: number[] };
   /** w: 18 headways (s) = [weekday, saturday, sunday] × 6 periods; 0 = not running */
-  patterns: { r: string; d: string; to: string; n: 0 | 1; s: number[]; t: number[]; h: number; w?: number[] }[];
+  /** m: train/tram mode (absent for buses) */
+  patterns: { r: string; m?: string; d: string; to: string; n: 0 | 1; s: number[]; t: number[]; h: number; w?: number[] }[];
 }
+
+/** Seconds from the street to the platform (entry) and back out (exit), by mode. */
+export const STATION_TIME: Record<string, { entry: number; exit: number }> = {
+  tube: { entry: 120, exit: 90 }, 'elizabeth-line': { entry: 150, exit: 120 }, dlr: { entry: 60, exit: 45 },
+  overground: { entry: 90, exit: 60 }, 'national-rail': { entry: 120, exit: 90 }, tram: { entry: 0, exit: 0 },
+};
+/** Walking further is worth it for a train: max walk to a station vs to a bus stop. */
+const RAIL_ACCESS_M = 1200, RAIL_TRANSFER_M = 450;
 
 export interface PlanOptions {
   /** seconds since London midnight, for picking day/night routes */
@@ -26,11 +35,17 @@ export interface PlanOptions {
   transferM?: number;   // walk between stops when changing
   /** route ids not to use (for alternatives) */
   banned?: Set<string>;
+  /** buses (and trams) only: no Tube, DLR, Overground, Elizabeth line or National Rail */
+  noRail?: boolean;
 }
 
 export interface WalkLeg { mode: 'walk'; from: Pt; to: Pt; seconds: number; metres: number; start: number }
 export interface BusLeg {
   mode: 'bus'; route: string; towards: string; pattern: number;
+  /** train/tram mode (absent = bus); entry/exit: street ↔ platform seconds */
+  m?: string; entry: number; exit: number;
+  /** TfL direction of the pattern (outbound/inbound): picks the right platform */
+  dir: string;
   board: number; alight: number; // stop indices
   stops: number[];               // every stop ridden through, board → alight
   wait: number; ride: number; start: number; headway: number;
@@ -50,6 +65,10 @@ export class Router {
   private stopPatterns: { p: number; i: number }[][];
   private grid = new Map<string, number[]>();
   private foot: { to: number; m: number }[][];
+  /** 1 = a train station (not a tram stop): people walk further to reach one */
+  private railStop: Uint8Array;
+  private entry: Float64Array;
+  private exit: Float64Array;
   private readonly CELL = 0.004; // ≈ 280–450 m
   /** headways used by the last plan() call, for describing its legs */
   private headwayNow: number[] = [];
@@ -63,7 +82,13 @@ export class Router {
       const k = this.cell(net.stops.lat[s], net.stops.lon[s]);
       (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(s);
     }
-    this.foot = Array.from({ length: n }, (_, s) => this.near(net.stops.lat[s], net.stops.lon[s], transferM).filter((x) => x.to !== s));
+    this.railStop = new Uint8Array(n);
+    net.patterns.forEach((pt) => { if (pt.m && pt.m !== 'tram') pt.s.forEach((s) => { this.railStop[s] = 1; }); });
+    this.entry = Float64Array.from(net.patterns, (pt) => STATION_TIME[pt.m ?? '']?.entry ?? 0);
+    this.exit = Float64Array.from(net.patterns, (pt) => STATION_TIME[pt.m ?? '']?.exit ?? 0);
+    // changing on foot: a bit further when a station is involved (big stations, several entrances)
+    this.foot = Array.from({ length: n }, (_, s) => this.near(net.stops.lat[s], net.stops.lon[s], RAIL_TRANSFER_M)
+      .filter((x) => x.to !== s && (x.m <= transferM || this.railStop[s] || this.railStop[x.to])));
   }
 
   private cell(lat: number, lon: number) { return `${Math.floor(lat / this.CELL)},${Math.floor(lon / (this.CELL * 1.6))}`; }
@@ -95,6 +120,7 @@ export class Router {
     for (let i = 0; i < PERIOD_STARTS.length; i++) if (o.clock / 60 >= PERIOD_STARTS[i]) period = i;
     const headway = patterns.map((p) => {
       if (o.banned?.has(p.r)) return 0;
+      if (o.noRail && p.m && p.m !== 'tram') return 0;
       if (p.w) return p.w[dayType * 6 + Math.max(0, Math.min(5, period))];
       return (night ? true : p.n === 0) ? p.h : 0; // no timetable: old day/night rule
     });
@@ -110,12 +136,14 @@ export class Router {
     // round 0: walk to stops near the origin
     newRound();
     let marked = new Set<number>();
-    for (const { to: s, m } of this.near(from.lat, from.lon, access)) {
+    const reach = (lat: number, lon: number) => this.near(lat, lon, Math.max(access, o.noRail ? 0 : RAIL_ACCESS_M))
+      .filter((x) => x.m <= access || (this.railStop[x.to] && !o.noRail));
+    for (const { to: s, m } of reach(from.lat, from.lon)) {
       const t = m / walk;
       if (t < arr[0][s]) { arr[0][s] = t; best[s] = Math.min(best[s], t); ptype[0][s] = 1; pb[0][s] = Math.round(m); marked.add(s); }
     }
     const egress = new Map<number, number>();
-    for (const { to: s, m } of this.near(to.lat, to.lon, access)) egress.set(s, m);
+    for (const { to: s, m } of reach(to.lat, to.lon)) egress.set(s, m);
     const direct = dist(from.lat, from.lon, to.lat, to.lon);
 
     const results: Plan[] = [];
@@ -135,11 +163,12 @@ export class Router {
       for (const [p, start] of queue) {
         const P = patterns[p];
         const wait = Math.min(headway[p] / 2, 15 * 60);
+        const entry = this.entry[p], exit = this.exit[p];
         let boardPos = -1, boardTime = INF;
         for (let i = start; i < P.s.length; i++) {
           const s = P.s[i];
           if (boardPos >= 0) {
-            const t = boardTime + (P.t[i] - P.t[boardPos]);
+            const t = boardTime + (P.t[i] - P.t[boardPos]) + exit;
             // target pruning: no point arriving later than the best journey found
             if (t < A[s] && t < best[s] && t < bestTotal) {
               A[s] = t; best[s] = t; ptype[k][s] = 2; pa[k][s] = p; pb[k][s] = boardPos; pc[k][s] = i; improved.add(s);
@@ -147,7 +176,7 @@ export class Router {
           }
           // (re)board here if waiting at this stop beats staying on from earlier
           if (prev[s] < INF) {
-            const dep = prev[s] + (k > 1 ? TRANSFER_PENALTY : 0) + wait;
+            const dep = prev[s] + (k > 1 ? TRANSFER_PENALTY : 0) + entry + wait;
             const ridingAt = boardPos >= 0 ? boardTime + (P.t[i] - P.t[boardPos]) : INF;
             if (dep < ridingAt) { boardPos = i; boardTime = dep; }
           }
@@ -194,11 +223,23 @@ export class Router {
     if (fastest) {
       for (const l of fastest.legs) if (l.mode === 'bus') add(this.plan(from, to, { ...o, banned: new Set([...(o.banned ?? []), l.route]) }));
     }
+    // always offer a bus-only way if the best ones use trains (step-free, no stairs, cheaper)
+    const usesRail = (p: Plan) => p.legs.some((l) => l.mode === 'bus' && l.m && l.m !== 'tram');
+    let busOnly: Plan | undefined;
+    if (!o.noRail && [...seen.values()].some(usesRail)) {
+      const b = this.plan(from, to, { ...o, noRail: true }).filter((p) => p.rides > 0);
+      add(b);
+      busOnly = b[0];
+    }
     const all = [...seen.values()].sort((a, b) => a.seconds - b.seconds);
     const top = all[0]?.seconds ?? 0;
-    // drop options much slower than the best, unless they need fewer changes
+    // drop options much slower than the best, unless they need fewer changes or are the bus-only way
     const minRides = Math.min(...all.map((p) => p.rides));
-    return all.filter((p) => p.seconds <= top * 1.5 + 600 || p.rides === minRides).slice(0, max);
+    const keep = all.filter((p) => p.seconds <= top * 1.5 + 600 || p.rides === minRides);
+    const out = keep.slice(0, max);
+    const bus = busOnly && seen.get(key(busOnly));
+    if (bus && !out.some((p) => !usesRail(p) && p.rides > 0) && bus.seconds <= top * 2.2 + 900) out[Math.min(out.length, max - 1)] = bus;
+    return [...new Set(out)].sort((a, b) => a.seconds - b.seconds);
   }
 
   private pt(s: number): Pt { const st = this.net.stops; return { name: st.name[s], lat: st.lat[s], lon: st.lon[s], stop: s }; }
@@ -221,8 +262,9 @@ export class Router {
         const board = P.s[bi];
         const ride = P.t[ai] - P.t[bi];
         const reachBoard = arr[r - 1][board];
-        const wait = arr[r][s] - ride - reachBoard;
-        legs.push({ mode: 'bus', route: P.r, towards: P.to, pattern: p, board, alight: s, stops: P.s.slice(bi, ai + 1), wait, ride, start: reachBoard, headway: this.headwayNow[p] || P.h });
+        const entry = this.entry[p], exit = this.exit[p];
+        const wait = Math.max(0, arr[r][s] - ride - entry - exit - reachBoard);
+        legs.push({ mode: 'bus', route: P.r, m: P.m, entry, exit, dir: P.d, towards: P.to, pattern: p, board, alight: s, stops: P.s.slice(bi, ai + 1), wait, ride, start: reachBoard, headway: this.headwayNow[p] || P.h });
         s = board; r--; continue;
       }
       if (type === 1) { // walked from the origin
@@ -342,7 +384,7 @@ export function planTour(router: Router, points: TourPoint[], dwell: number[], o
     const abs = o.clock + t;
     const clock = abs % 86400;
     const day = o.day === undefined ? undefined : (o.day + Math.floor(abs / 86400)) % 7; // past midnight → next day
-    const plans = router.options(points[a], points[b], { ...o, clock, day }, 3);
+    const plans = router.options(points[a], points[b], { ...o, clock, day }, 5);
     segments.push({ from: a, to: b, plans, start: t });
     t += (plans[0]?.seconds ?? 0) + (i + 1 < order.length - 1 ? dwell[b] ?? 0 : 0);
   }

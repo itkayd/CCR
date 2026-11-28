@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownUp, Navigation, ArrowLeft, ArrowRight, Bell, BookmarkPlus, CalendarClock, Clock, Footprints, LocateFixed, MapPin, Plus, Search, Shuffle, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownUp, Navigation, ArrowLeft, ArrowRight, Bell, BookmarkPlus, Bus, CalendarClock, Clock, Footprints, LocateFixed, MapPin, Plus, Search, Shuffle, TrainFront, TrainFrontTunnel, TramFront, X } from 'lucide-react';
+import { isRail, lineName, railMeta, vehicleWord } from '../lib/lines';
 import { NEUTRAL } from '../lib/colour';
 import { colourAt, isTram, lineLabel, TRAM_COLOUR, type Data } from '../lib/data';
 import { useStore, type Place, type Trip } from '../store/store';
@@ -7,7 +8,7 @@ import type { LatLon } from './api';
 import { LiveIcon } from './NearbySheet';
 import { planTrip, warmPlanner } from '../router/client';
 import type { Plan } from '../router/raptor';
-import { DAY_NAMES, countdown, nextOccurrence, londonClockAt, londonDate, londonEpoch, londonTime, upsertPlan, useIssues, type Issue, type SavedPlan } from './plans';
+import { DAY_NAMES, countdown, nextOccurrence, londonClockAt, londonDate, londonEpoch, londonTime, issueKind, upsertPlan, useIssues, type Issue, type SavedPlan } from './plans';
 import { enableReminders } from './reminders';
 import { useOperator } from './screens';
 import { pathKm, pushRecent, recordTrip } from './favs';
@@ -25,6 +26,8 @@ interface ULeg {
   stopList: UStopLite[]; // every stop ridden through (bus/tram legs)
   mode: 'bus' | 'walk'; minutes: number; dep: Date; line: string | null; towards: string;
   from: UStop; to: UStop; stops: number; path: [number, number][]; waitMin: number; everyMin: number; metres: number;
+  /** trains/trams: mode, TfL direction, minutes from street to platform */
+  m?: string; dir?: string; entryMin?: number;
 }
 interface UJourney { minutes: number; start: Date; arrive: Date; rides: number; walkMetres: number; legs: ULeg[] }
 
@@ -49,7 +52,8 @@ function toUi(plan: Plan, st: { id: string[]; name: string[]; letter: string[]; 
     }
     return {
       stopList: l.stops.map((s) => ({ id: st.id[s], name: st.name[s], lat: st.lat[s], lon: st.lon[s] })),
-      mode: 'bus', minutes: Math.max(1, Math.round(l.ride / 60)), dep: new Date(now + (l.start + l.wait) * 1000), line: l.route, towards: l.towards,
+      mode: 'bus', minutes: Math.max(1, Math.round(l.ride / 60)), dep: new Date(now + (l.start + l.entry + l.wait) * 1000), line: l.route, towards: l.towards,
+      m: l.m, dir: l.dir, entryMin: Math.round(l.entry / 60),
       from: stop(l.board, { name: '', lat: 0, lon: 0 }), to: stop(l.alight, { name: '', lat: 0, lon: 0 }), stops: l.stops.length - 1,
       path: l.stops.map((s) => [st.lon[s], st.lat[s]] as [number, number]), waitMin: Math.round(l.wait / 60), everyMin: Math.round(l.headway / 60), metres: 0,
     };
@@ -60,6 +64,8 @@ function toUi(plan: Plan, st: { id: string[]; name: string[]; letter: string[]; 
 /** Colour of a bus leg: the route's colour at the hub nearest where you board. */
 function legColour(data: Data, l: ULeg): string {
   if (isTram(l.line)) return TRAM_COLOUR;
+  const rm = railMeta(l.line);
+  if (rm) return rm.colour;
   const r = l.line ? data.routes.get(l.line) : undefined;
   if (!r) return NEUTRAL;
   let best = '', bd = Infinity;
@@ -95,11 +101,60 @@ function useFirstBusLive(j: UJourney | undefined) {
     let live = true;
     setEta(undefined);
     fetch(`/api/arrivals?ids=${first.from.id}`).then((r) => r.json())
-      .then((d) => { if (!live) return; const a = (d.arrivals ?? []).find((x: { line: string }) => x.line === first.line); setEta(a ? a.eta : null); })
+      .then((d) => { if (!live) return; const a = pickArrivals(d.arrivals ?? [], first)[0]; setEta(a ? a.eta : null); })
       .catch(() => live && setEta(null));
     return () => { live = false; };
   }, [first?.from.id, first?.line]);
   return eta;
+}
+
+// ---------------------------------------------------------------- trains: platforms
+interface LiveArr { line: string; dir: string; dest: string; eta: number; platform?: string | null }
+/** Arrivals for this leg's line and direction (TfL's direction, else the destination). */
+function pickArrivals(all: LiveArr[], l: ULeg): LiveArr[] {
+  const same = all.filter((a) => a.line === l.line);
+  if (!railMeta(l.line) || isTram(l.line)) return same;
+  const byDir = same.filter((a) => a.dir && a.dir === l.dir);
+  if (byDir.length) return byDir;
+  const towards = l.towards.toLowerCase();
+  const byDest = same.filter((a) => towards && a.dest.toLowerCase().includes(towards.split(' ')[0]));
+  return byDest.length ? byDest : same.filter((a) => !a.dir);
+}
+/** Live platform for a train leg ("Northbound - Platform 3"), if TfL publishes one. */
+function usePlatform(l: ULeg | undefined, on: boolean) {
+  const [p, setP] = useState<{ platform: string | null; eta: number | null; dest: string } | null | undefined>(undefined);
+  useEffect(() => {
+    if (!on || !l || !isRail(l.line) || !l.from.id) return;
+    let live = true;
+    fetch(`/api/arrivals?ids=${l.from.id}`).then((r) => r.json()).then((d) => {
+      if (!live) return;
+      const xs = pickArrivals(d.arrivals ?? [], l);
+      const withP = xs.find((a) => a.platform);
+      setP(xs.length ? { platform: withP?.platform ?? null, eta: xs[0].eta, dest: xs[0].dest } : null);
+    }).catch(() => live && setP(null));
+    return () => { live = false; };
+  }, [on, l?.from.id, l?.line, l?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
+  return p;
+}
+function PlatformLine({ l }: { l: ULeg }) {
+  const p = usePlatform(l, true);
+  if (p === undefined) return <span className="platform muted">Checking the platform…</span>;
+  if (p?.platform) return <span className="platform"><LiveIcon /> <b>{p.platform}</b>{p.eta !== null ? <><span className="dot" />next in {p.eta < 60 ? 'under a minute' : `${Math.floor(p.eta / 60)} min`}</> : ''}</span>;
+  return <span className="platform muted">Platform shown on the departure boards: look for <b>{l.towards}</b></span>;
+}
+const ModeIcon = ({ line, size = 15 }: { line: string | null; size?: number }) => {
+  const m = railMeta(line)?.mode;
+  const Icon = !m ? Bus : m === 'tram' ? TramFront : m === 'tube' ? TrainFrontTunnel : TrainFront;
+  return <Icon size={size} aria-hidden="true" />;
+};
+/** Route/line badge: Busline colours for buses, TfL line colours for trains. */
+function LineBadge({ data, l }: { data: Data; l: ULeg }) {
+  const rm = railMeta(l.line);
+  return (
+    <span className={`cbadge${rm ? ' rail' : ''}`} style={{ background: legColour(data, l), color: rm?.ink }}>
+      {rm && <ModeIcon line={l.line} size={13} />}{lineLabel(l.line!)}
+    </span>
+  );
 }
 
 // ---------------------------------------------------------------- pieces
@@ -113,14 +168,14 @@ function Searching({ data, to }: { data: Data; to: Place }) {
   useEffect(() => { const t = window.setInterval(() => setTick((n) => n + 1), 140); return () => clearInterval(t); }, []);
   return (
     <div className="searching" role="status" aria-live="polite">
-      <div className="searching-title">Finding the fastest buses to {to.name}…</div>
+      <div className="searching-title">Finding the quickest way to {to.name}…</div>
       <div className="searching-bar"><span /></div>
       <div className="searching-badges" aria-hidden="true">
         {sample.map((r, i) => (
           <span key={i} className={`cbadge${(tick + i) % 6 === 0 ? ' on' : ''}`} style={{ background: data.hubs.get(r.via[0])!.colour! }}>{r.id}</span>
         ))}
       </div>
-      <p className="searching-note">Checking every route, change and short walk across {data.meta.routeCount} bus routes.</p>
+      <p className="searching-note">Checking {data.meta.routeCount} bus routes, every Tube, DLR, Overground and Elizabeth line train, trams and National Rail, with the changes and short walks between them.</p>
     </div>
   );
 }
@@ -132,7 +187,7 @@ function LegChips({ data, j }: { data: Data; j: UJourney }) {
         <span key={i} className="legchip">
           {i > 0 && <ArrowRight size={12} className="sep-arrow" aria-hidden="true" />}
           {l.mode === 'bus'
-            ? <span className="cbadge" style={{ background: legColour(data, l) }}>{lineLabel(l.line!)}</span>
+            ? <LineBadge data={data} l={l} />
             : <span className="walkchip"><Footprints size={14} aria-hidden="true" />{l.minutes}</span>}
         </span>
       ))}
@@ -151,16 +206,17 @@ function LegList({ data, j, liveEta, issues }: { data: Data; j: UJourney; liveEt
           <div className="leg-body">
             {l.mode === 'bus' ? (
               <>
-                <b><span className="cbadge" style={{ background: legColour(data, l) }}>{lineLabel(l.line!)}</span> towards {l.towards}</b>
-                <span>Board at {l.from.name}{l.from.letter ? ` (Stop ${l.from.letter})` : ''}</span>
-                <OperatorLine line={l.line} />
-                {i === firstBus && typeof liveEta === 'number'
+                <b><LineBadge data={data} l={l} /> {railMeta(l.line) && !isTram(l.line) ? `${lineName(l.line!)} ` : ''}towards {l.towards}</b>
+                <span>{isRail(l.line) ? 'From' : 'Board at'} {l.from.name}{l.from.letter ? ` (Stop ${l.from.letter})` : ''}</span>
+                {isRail(l.line) && <PlatformLine l={l} />}
+                {!railMeta(l.line) && <OperatorLine line={l.line} />}
+                {i === firstBus && typeof liveEta === 'number' && !isRail(l.line)
                   ? <span className="livewait"><LiveIcon /> Next {isTram(l.line) ? 'tram' : l.line} {liveEta < 60 ? 'due now' : `in ${Math.floor(liveEta / 60)} min`}</span>
-                  : <span className="muted">Every {l.everyMin} min{l.waitMin ? <><span className="dot" />allow {l.waitMin} min to wait</> : ''}</span>}
+                  : <span className="muted">Every {l.everyMin} min{l.entryMin ? <><span className="dot" />allow {l.entryMin} min to reach the platform</> : l.waitMin ? <><span className="dot" />allow {l.waitMin} min to wait</> : ''}</span>}
                 <span className="muted">{l.stops === 1 ? '1 stop' : `${l.stops} stops`}<span className="dot" />{l.minutes} min<span className="dot" />get off at {l.to.name}</span>
                 {issues.filter((x) => x.line === l.line).slice(0, 2).map((x, k) => (
                   <details key={k} className="issue">
-                    <summary><AlertTriangle size={14} aria-hidden="true" /> {x.kind ?? x.status} on the {l.line}</summary>
+                    <summary><AlertTriangle size={14} aria-hidden="true" /> {issueKind(x)} on the {railMeta(l.line) ? lineName(l.line!) : l.line}</summary>
                     <p>{x.reason}</p>
                   </details>
                 ))}
@@ -179,7 +235,7 @@ function LegList({ data, j, liveEta, issues }: { data: Data; j: UJourney; liveEt
   );
 }
 
-function JourneyCard({ data, j, active, fastest, fewest, onSelect, issues }: { data: Data; j: UJourney; active: boolean; fastest: boolean; fewest: boolean; onSelect: () => void; issues: Issue[] }) {
+function JourneyCard({ data, j, active, fastest, fewest, leastWalk, busOnly, onSelect, issues }: { data: Data; j: UJourney; active: boolean; fastest: boolean; fewest: boolean; leastWalk?: boolean; busOnly?: boolean; onSelect: () => void; issues: Issue[] }) {
   const liveEta = useFirstBusLive(active ? j : undefined);
   const first = j.legs.find((l) => l.mode === 'bus');
   const lines = new Set(j.legs.filter((l) => l.mode === 'bus').map((l) => l.line));
@@ -194,9 +250,11 @@ function JourneyCard({ data, j, active, fastest, fewest, onSelect, issues }: { d
             {time(j.start)} → {time(j.arrive)}
             {fastest && <span className="fast">Fastest</span>}
             {fewest && !fastest && <span className="fast alt">Fewest changes</span>}
+            {leastWalk && !fastest && !fewest && <span className="fast alt">Least walking</span>}
+            {busOnly && <span className="fast bus">Bus only</span>}
           </span>
-          {mine.length > 0 && <span className="issuechip"><AlertTriangle size={13} aria-hidden="true" /> {[...new Set(mine.map((i) => i.line))].join(', ')}: service change</span>}
-          {first && <span className="muted">From {first.from.name}{first.from.letter ? ` (${first.from.letter})` : ''}{j.rides > 1 ? <><span className="dot" />{j.rides - 1} change{j.rides > 2 ? 's' : ''}</> : ''}</span>}
+          {mine.length > 0 && <span className="issuechip"><AlertTriangle size={13} aria-hidden="true" /> {[...new Set(mine.map((i) => (railMeta(i.line) ? lineName(i.line) : i.line)))].join(', ')}: service change</span>}
+          {first && <span className="muted"><ModeIcon line={first.line} size={13} /> From {first.from.name}{first.from.letter ? ` (${first.from.letter})` : ''}{j.rides > 1 ? <><span className="dot" />{j.rides - 1} change{j.rides > 2 ? 's' : ''}</> : ''}<span className="dot" />{j.walkMetres} m walk</span>}
         </span>
       </button>
       {active && <LegList data={data} j={j} liveEta={liveEta} issues={mine} />}
@@ -304,7 +362,7 @@ export function LeaveCountdown({ leaveAt, j }: { leaveAt: number; j: UJourney | 
     const load = () => fetch(`/api/arrivals?ids=${first.from.id}`).then((r) => r.json()).then((d) => {
       if (!on) return;
       // first bus of this route you can still reach on foot
-      const a = (d.arrivals ?? []).filter((x: { line: string; eta: number }) => x.line === first.line && x.eta >= walkSec + 60)[0];
+      const a = pickArrivals(d.arrivals ?? [], first).filter((x) => x.eta >= walkSec + 60 + (first.entryMin ?? 0) * 60)[0];
       setLive(a ? { eta: a.eta, at: Date.now() } : null);
     }).catch(() => {});
     load();
@@ -320,7 +378,7 @@ export function LeaveCountdown({ leaveAt, j }: { leaveAt: number; j: UJourney | 
       <div>
         <b>{ms <= 30_000 ? 'Leave now' : ms < 60 * 60_000 ? `Leave in ${mins} min` : `Leave at ${time(new Date(target))}`}</b>
         <span className="muted">
-          {first ? <>to catch the {first.line} from {first.from.name}{first.from.letter ? ` (${first.from.letter})` : ''}</> : 'walking'}
+          {first ? <>to catch the {railMeta(first.line) ? lineName(first.line!) : first.line} from {first.from.name}{first.from.letter ? ` (${first.from.letter})` : ''}</> : 'walking'}
           {live ? <><span className="dot" /><LiveIcon /> live: bus in {Math.max(0, Math.round((live.eta - (now - live.at) / 1000) / 60))} min</> : near ? <><span className="dot" />timetable</> : ms >= 60 * 60_000 ? <><span className="dot" />in {countdown(ms)}</> : ''}
         </span>
       </div>
@@ -347,8 +405,8 @@ function LiveTrip({ legs, onStop }: { legs: ULeg[]; onStop: () => void }) {
   useEffect(() => {
     if (v?.phase !== 'arrived' || counted.current) return;
     counted.current = true;
-    const km = (tram: boolean) => legs.filter((l) => l.mode === 'bus' && isTram(l.line) === tram).reduce((s, l) => s + pathKm(l.path), 0);
-    recordTrip(km(false), km(true));
+    const km = (f: (l: ULeg) => boolean) => legs.filter((l) => l.mode === 'bus' && f(l)).reduce((s, l) => s + pathKm(l.path), 0);
+    recordTrip(km((l) => !railMeta(l.line)), km((l) => isTram(l.line)), km((l) => isRail(l.line)));
   }, [v?.phase, legs]);
   // live wait for the bus/tram you're walking to
   const nextLeg = legs.slice(p.leg).find((l) => l.mode === 'bus');
@@ -372,7 +430,7 @@ function LiveTrip({ legs, onStop }: { legs: ULeg[]; onStop: () => void }) {
       navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification('Get off at the next stop', { body: v.next ?? '', tag: 'alight' })).catch(() => {});
     }
   }, [v?.phase, p.leg, v?.next]);
-  const name = (l: string | null) => (isTram(l) ? 'tram' : `${l}`);
+  const name = (l: string | null) => (isTram(l) ? 'tram' : railMeta(l) ? lineName(l!) + ' train' : `${l}`);
   return (
     <section className={`livetrip ${v?.phase ?? ''}`} aria-live={v?.phase === 'alight' ? 'assertive' : 'polite'}>
       <div className="lt-head"><span className="lt-dot" aria-hidden="true" /><b>Live trip</b><button className="ghostbtn lt-stop" onClick={onStop}>End</button></div>
@@ -544,7 +602,7 @@ export function JourneyScreen({ data, pos, to: initialTo, plan }: { data: Data; 
     <>
       <div className="shead">
         <button className="iconbtn ghost" aria-label="Back" onClick={back}><ArrowLeft size={22} /></button>
-        <div className="shead-main"><span className="shead-text"><b>{vias ? 'Trip with stops' : `To ${to.name}`}</b><small>Buses and walking</small></span></div>
+        <div className="shead-main"><span className="shead-text"><b>{vias ? 'Trip with stops' : `To ${to.name}`}</b><small>Buses, trains, trams and walking</small></span></div>
         {vias === 0 && <button className="iconbtn ghost" aria-label="Swap start and destination" onClick={swap}><ArrowDownUp size={20} /></button>}
       </div>
       {result && tracking && (
@@ -621,14 +679,18 @@ export function JourneyScreen({ data, pos, to: initialTo, plan }: { data: Data; 
           const fastest = Math.min(...seg.journeys.map((j) => j.minutes));
           const rideCounts = seg.journeys.filter((j) => j.rides > 0).map((j) => j.rides);
           const fewest = rideCounts.length ? Math.min(...rideCounts) : 0;
+          const leastWalk = Math.min(...seg.journeys.filter((j) => j.rides > 0).map((j) => j.walkMetres));
+          const anyRail = seg.journeys.some((j) => j.legs.some((l) => isRail(l.line)));
           const isStop = si < result.segments.length - 1;
           return (
             <section key={si} className="tripseg">
               {vias > 0 && <h4 className="sec">{si + 1}. To {nameOf(seg.to)}</h4>}
-              {!seg.journeys.length && <p className="empty">No bus journey found for this part. Try a nearby stop.</p>}
+              {!seg.journeys.length && <p className="empty">No journey found for this part. Try a nearby stop or station.</p>}
               {seg.journeys.map((j, i) => (
                 <JourneyCard key={i} data={data} j={j} issues={issues} active={i === (sel[si] ?? 0)} fastest={j.minutes === fastest}
                   fewest={j.rides === fewest && seg.journeys.filter((x) => x.rides === fewest).indexOf(j) === 0}
+                  leastWalk={j.rides > 0 && j.walkMetres === leastWalk && seg.journeys.length > 2}
+                  busOnly={anyRail && j.rides > 0 && !j.legs.some((l) => isRail(l.line))}
                   onSelect={() => setSel((s) => s.map((v, k) => (k === si ? i : v)))} />
               ))}
               {isStop && points[seg.to]?.stay > 0 && (

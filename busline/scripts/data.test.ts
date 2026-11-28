@@ -80,3 +80,16 @@ test('white route numbers are readable on every route colour (WCAG AA 4.5:1), an
   }
   for (const c of [NEUTRAL, TRAM_COLOUR, '#C9362A', '#1F62D3']) assert.ok(contrast(c, '#FFFFFF') >= 4.5, `${c} white text`);
 });
+
+test('every train, tram and Overground badge is readable (WCAG AA 4.5:1)', async () => {
+  const { RAIL } = await import('../src/lib/lines.ts');
+  const bad = Object.values(RAIL).filter((m) => contrast(m.colour, m.ink) < 4.5).map((m) => `${m.id} ${m.colour}/${m.ink} ${contrast(m.colour, m.ink).toFixed(2)}`);
+  assert.deepEqual(bad, []);
+});
+
+test('the planner network has trains and trams, with sane running times', () => {
+  const net = JSON.parse(readFileSync(join(dir, 'network.json'), 'utf8'));
+  const modes = new Set(net.patterns.map((p: any) => p.m).filter(Boolean));
+  for (const m of ['tube', 'dlr', 'overground', 'elizabeth-line', 'tram', 'national-rail']) assert.ok(modes.has(m), `no ${m}`);
+  for (const p of net.patterns) for (let i = 1; i < p.t.length; i++) assert.ok(p.m ? p.t[i] > p.t[i - 1] : p.t[i] >= p.t[i - 1], `${p.r} ${p.d} times go backwards at ${i}`);
+});

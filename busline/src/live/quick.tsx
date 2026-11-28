@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Briefcase, ChevronRight, Clock, Home, Leaf, Map as MapIcon, MapPin, Moon, Network, Plus, Search, Star, TriangleAlert, X } from 'lucide-react';
 import { NEUTRAL } from '../lib/colour';
-import { routeSort, type Data } from '../lib/data';
+import { badgeStyle, lineLabel, routeSort, type Data } from '../lib/data';
 import { useStore, type Place } from '../store/store';
 import { addPlace, formatCo2, removePlace, removeRecent, setHome, setWork, toggleRoute, useFavs } from './favs';
 import { PlacePicker } from './journey';
@@ -83,7 +83,7 @@ export function QuickPanel({ data, nearbyLines }: { data: Data; nearbyLines: str
             <div key={r.to.name} className="recent">
               <button className="recent-main" onClick={() => openJourney(r.to)}>
                 <span className="recent-text"><b>To {r.to.name}</b>
-                  <span className="rbadges">{r.routes.slice(0, 5).map((x) => <span key={x} className="cbadge" style={{ background: badge(data, x) }}>{x}</span>)}<small>about {r.minutes} min</small></span>
+                  <span className="rbadges">{r.routes.slice(0, 5).map((x) => <span key={x} className="cbadge" style={badgeStyle(data, x)}>{lineLabel(x)}</span>)}<small>about {r.minutes} min</small></span>
                 </span>
                 <span className="recent-when">{ago(r.at)}<ChevronRight size={17} aria-hidden="true" /></span>
               </button>
@@ -106,7 +106,7 @@ export function QuickPanel({ data, nearbyLines }: { data: Data; nearbyLines: str
       {f.stats.trips > 0 && (
         <section className="impact" aria-label="Your impact">
           <span className="impact-ico"><Leaf size={22} aria-hidden="true" /></span>
-          <span><b>{formatCo2(f.stats.co2g)} CO₂ saved</b><small>{f.stats.trips} live trip{f.stats.trips === 1 ? '' : 's'}, {f.stats.km.toFixed(1)} km by bus and tram instead of a car</small></span>
+          <span><b>{formatCo2(f.stats.co2g)} CO₂ saved</b><small>{f.stats.trips} live trip{f.stats.trips === 1 ? '' : 's'}, {f.stats.km.toFixed(1)} km by public transport instead of a car</small></span>
         </section>
       )}
     </>

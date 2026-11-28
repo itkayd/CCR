@@ -1,3 +1,4 @@
+import { railMeta } from './lines';
 import { NEUTRAL, mix } from './colour';
 
 export interface Hub {
@@ -61,4 +62,12 @@ export function routeSort(a: string, b: string) {
 export const TRAM_ID = 'TRAM';
 export const TRAM_COLOUR = '#2F7A22';
 export const isTram = (id: string | null | undefined) => (id ?? '').toUpperCase() === TRAM_ID;
-export const lineLabel = (id: string) => (isTram(id) ? 'Tram' : id);
+export const lineLabel = (id: string) => (isTram(id) ? 'Tram' : railMeta(id)?.short ?? id);
+
+/** Badge colours for any line: Busline colours for buses, TfL colours for trains and trams. */
+export function badgeStyle(data: Data, id: string): { background: string; color?: string } {
+  const rm = railMeta(id);
+  if (rm) return { background: rm.colour, color: rm.ink };
+  const r = data.routes.get(id);
+  return { background: r?.via[0] ? data.hubs.get(r.via[0])!.colour! : NEUTRAL };
+}

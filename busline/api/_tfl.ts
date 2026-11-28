@@ -27,3 +27,8 @@ export const failStatus = (e: unknown) => ((e as { status?: number }).status ===
 
 export const clean = (s: string | undefined) =>
   (s ?? '').replace(/\bSt\./g, 'St').replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N})]+$/u, '').trim();
+
+/** "Walthamstow Central Underground Station" → "Walthamstow Central". */
+export const stationName = (n: string) => clean(n
+  .replace(/ (Underground|DLR|Rail|Overground|Elizabeth line) Station$/i, '')
+  .replace(/ \((?:London|Elizabeth line)[^)]*\)$/i, ''));

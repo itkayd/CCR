@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
 export interface NearbyStop { id: string; name: string; letter: string; towards: string; lat: number; lon: number; lines: string[]; tram?: boolean }
-export interface Arrival { stop: string; line: string; dir: string; dest: string; eta: number; at: string; vehicle: string }
+export interface Arrival { stop: string; line: string; dir: string; dest: string; eta: number; at: string; vehicle: string; mode?: string; platform?: string | null }
+/** A train station near you (several TfL ids when Tube, Overground etc. share a name). */
+export interface NearbyStation { ids: string[]; name: string; lat: number; lon: number; distance: number; lines: string[]; modes: string[] }
 export interface LatLon { lat: number; lon: number }
 
 const REFRESH_MS = 30_000;
@@ -32,6 +34,7 @@ async function getJSON<T>(url: string, tries = 2): Promise<T> {
 /** Nearby stops for a position, refetched only when the user moves > 120 m. */
 export function useNearby(pos: LatLon | null) {
   const [stops, setStops] = useState<NearbyStop[] | null>(null);
+  const [stations, setStations] = useState<NearbyStation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const last = useRef<LatLon | null>(null);
@@ -49,15 +52,15 @@ export function useNearby(pos: LatLon | null) {
     lastAttempt.current = attempt;
     setError(null);
     const id = ++seq.current;
-    getJSON<{ stops: NearbyStop[] }>(`/api/nearby?lat=${pos.lat.toFixed(5)}&lon=${pos.lon.toFixed(5)}`)
-      .then((d) => { if (mounted.current && id === seq.current) { setStops(d.stops); setError(null); } })
+    getJSON<{ stops: NearbyStop[]; stations?: NearbyStation[] }>(`/api/nearby?lat=${pos.lat.toFixed(5)}&lon=${pos.lon.toFixed(5)}`)
+      .then((d) => { if (mounted.current && id === seq.current) { setStops(d.stops); setStations(d.stations ?? []); setError(null); } })
       .catch((e) => {
         if (!mounted.current || id !== seq.current) return;
         last.current = null; // let the next position (or Retry) try again
         setError(String(e.message ?? e));
       });
   }, [pos, attempt]);
-  return { stops, error, retry: () => setAttempt((n) => n + 1) };
+  return { stops, stations, error, retry: () => setAttempt((n) => n + 1) };
 }
 
 /** Live arrivals for a set of stops, refreshed every 30 s while `active` and the tab is visible. */

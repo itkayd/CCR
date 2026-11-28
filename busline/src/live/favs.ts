@@ -39,12 +39,13 @@ export const removeRecent = (name: string) => update((f) => { f.recents = f.rece
 // UK Government GHG conversion factors (DESNZ, passenger transport, kg CO2e per
 // passenger-km): average car 0.170 (per vehicle-km, one occupant), London bus 0.079,
 // light rail and tram 0.029. Saving = what the same distance would emit by car.
-const CAR = 0.170, BUS = 0.079, TRAM = 0.029;
-/** Record a completed trip: distance ridden by bus and by tram, in km. */
-export const recordTrip = (busKm: number, tramKm: number) => update((f) => {
-  const km = busKm + tramKm;
+// Underground 0.028 and National Rail 0.035: trains use 0.032 as a blend.
+const CAR = 0.170, BUS = 0.079, TRAM = 0.029, TRAIN = 0.032;
+/** Record a completed trip: distance ridden by bus, tram and train, in km. */
+export const recordTrip = (busKm: number, tramKm: number, trainKm = 0) => update((f) => {
+  const km = busKm + tramKm + trainKm;
   if (km < 0.2) return;
-  f.stats = { trips: f.stats.trips + 1, km: f.stats.km + km, co2g: f.stats.co2g + Math.round(((CAR - BUS) * busKm + (CAR - TRAM) * tramKm) * 1000) };
+  f.stats = { trips: f.stats.trips + 1, km: f.stats.km + km, co2g: f.stats.co2g + Math.round(((CAR - BUS) * busKm + (CAR - TRAM) * tramKm + (CAR - TRAIN) * trainKm) * 1000) };
 });
 export const formatCo2 = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(g >= 10000 ? 0 : 1)} kg` : `${Math.round(g)} g`);
 

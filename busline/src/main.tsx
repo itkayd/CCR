@@ -74,7 +74,7 @@ class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }
 
 function Live({ data }: { data: Data }) {
   const { pos, state } = useLocation();
-  const { stops, error, retry } = useNearby(pos);
+  const { stops, stations, error, retry } = useNearby(pos);
   const setMe = useStore((x) => x.setMe);
   useEffect(() => { setMe(state === 'ok' ? pos : null); }, [pos, state, setMe]);
   const [stopHub, setStopHub] = useState<Map<string, string>>(new Map());
@@ -94,7 +94,7 @@ function Live({ data }: { data: Data }) {
         <ModeSwitch />
       </div>
       <LayersMenu />
-      <NearbySheet data={data} stopHub={stopHub} pos={pos} locState={state} stops={stops} error={error} retry={retry} arrivals={arrivals} updated={updated} />
+      <NearbySheet data={data} stopHub={stopHub} pos={pos} locState={state} stops={stops} stations={stations} error={error} retry={retry} arrivals={arrivals} updated={updated} />
     </>
   );
 }
