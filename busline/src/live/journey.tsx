@@ -10,6 +10,7 @@ import type { Plan } from '../router/raptor';
 import { DAY_NAMES, countdown, nextOccurrence, londonClockAt, londonDate, londonEpoch, londonTime, upsertPlan, useIssues, type Issue, type SavedPlan } from './plans';
 import { enableReminders } from './reminders';
 import { useOperator } from './screens';
+import { pathKm, pushRecent, recordTrip } from './favs';
 
 function OperatorLine({ line }: { line: string | null }) {
   const op = useOperator(line);
@@ -204,7 +205,7 @@ function JourneyCard({ data, j, active, fastest, fewest, onSelect, issues }: { d
 }
 
 /** Pick a place: your location (if allowed) or any stop or station. */
-function PlacePicker({ data, title, allowMe, onPick, onClose }: { data: Data; title: string; allowMe: boolean; onPick: (p: Place | null) => void; onClose: () => void }) {
+export function PlacePicker({ data, title, allowMe, onPick, onClose }: { data: Data; title: string; allowMe: boolean; onPick: (p: Place | null) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const ql = q.trim().toLowerCase();
   const places = ql.length < 2 ? [] : [...data.hubs.values()].filter((h) => h.name.toLowerCase().includes(ql))
@@ -341,6 +342,14 @@ function LiveTrip({ legs, onStop }: { legs: ULeg[]; onStop: () => void }) {
   const [p, setP] = useState<Progress>(START);
   useEffect(() => { if (me) setP((prev) => track(legs, me, prev)); }, [me, legs]);
   const v = me ? view(legs, p, me) : null;
+  // count the trip towards "CO2 saved" once, when you arrive
+  const counted = useRef(false);
+  useEffect(() => {
+    if (v?.phase !== 'arrived' || counted.current) return;
+    counted.current = true;
+    const km = (tram: boolean) => legs.filter((l) => l.mode === 'bus' && isTram(l.line) === tram).reduce((s, l) => s + pathKm(l.path), 0);
+    recordTrip(km(false), km(true));
+  }, [v?.phase, legs]);
   // live wait for the bus/tram you're walking to
   const nextLeg = legs.slice(p.leg).find((l) => l.mode === 'bus');
   const [eta, setEta] = useState<number | null>(null);
@@ -473,6 +482,9 @@ export function JourneyScreen({ data, pos, to: initialTo, plan }: { data: Data; 
         const segs = res.tour.segments.map((s) => ({ from: s.from, to: s.to, journeys: s.plans.map((p) => toUi(p, res.stops!, now + s.start * 1000)) }));
         setResult({ incomplete: res.tour.incomplete, order: res.tour.order, optimised: res.tour.optimised, tried: res.tour.tried, totalMin: Math.round(res.tour.seconds / 60), arrive: new Date(now + res.tour.seconds * 1000), segments: segs });
         setSel(segs.map(() => 0));
+        const dest = points[points.length - 1]?.place;
+        const best = segs.map((sg) => sg.journeys[0]).filter(Boolean);
+        if (dest && best.length) pushRecent({ to: dest, routes: [...new Set(best.flatMap((j) => j.legs.filter((l) => l.mode === 'bus').map((l) => l.line!)))], minutes: Math.round(res.tour.seconds / 60) });
       })
       .catch((e) => live && setError(String(e.message ?? e)))
       .finally(() => { if (live) setSearching(null); });

@@ -117,11 +117,25 @@ function Schematic({ data }: { data: Data }) {
   );
 }
 
+/** Shared links: ?route=25, ?place=<hub id>, ?go=lat,lon,Name */
+function openDeepLink(data: Data) {
+  const q = new URLSearchParams(location.search);
+  const s = useStore.getState();
+  const route = q.get('route')?.toUpperCase(), place = q.get('place'), go = q.get('go');
+  if (route && data.routes.has(route)) s.openRoute(route);
+  else if (place && data.hubs.has(place)) s.openPlace(place);
+  else if (go) {
+    const [lat, lon, ...name] = go.split(',');
+    if (Number.isFinite(+lat) && Number.isFinite(+lon)) s.openJourney({ lat: +lat, lon: +lon, name: name.join(',') || 'Shared place' });
+  }
+  if (route || place || go) history.replaceState(null, '', location.pathname);
+}
+
 function App() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { mode } = useStore();
-  useEffect(() => { loadData().then(setData, (e) => setError(String(e))); }, []);
+  useEffect(() => { loadData().then((d) => { setData(d); openDeepLink(d); }, (e) => setError(String(e))); }, []);
   if (!data) return <div className="loading">{error ?? 'Loading network…'}</div>;
   return mode === 'live' ? <Live data={data} /> : <Schematic data={data} />;
 }

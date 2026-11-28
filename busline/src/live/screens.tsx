@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bus, MapPin, Navigation, Repeat2, Star } from 'lucide-react';
+import { ArrowLeft, Bus, CircleAlert, CircleCheck, MapPin, Navigation, Repeat2, Share2, Star } from 'lucide-react';
 import { NEUTRAL } from '../lib/colour';
 import { colourAt, routeSort, type Data, type Route } from '../lib/data';
 import { modeLabels } from '../lib/modes';
@@ -8,6 +8,8 @@ import { useArrivals, useNearby } from './api';
 import { loadOperators, loadStopsDb } from './stopsdb';
 import { buildCards, CardView, LiveIcon } from './NearbySheet';
 import { RouteIssues } from './home';
+import { share, toggleRoute, toggleStop, useFavs } from './favs';
+import { useIssues } from './plans';
 
 // ---------------------------------------------------------------- data hooks
 export interface RouteDetail { id: string; a: string; b: string; dirs: { dir: string; to: string; stops: [string, string, string, number, number][] }[] }
@@ -46,12 +48,28 @@ function Badge({ route, hub, data, onClick }: { route: Route | undefined; hub: s
   return <El className="cbadge" style={{ background: c }} onClick={onClick} aria-label={onClick ? `Route ${route.id}` : undefined}>{route.id}</El>;
 }
 
-function Header({ children, onBack }: { children: React.ReactNode; onBack: () => void }) {
+function Header({ children, onBack, actions }: { children: React.ReactNode; onBack: () => void; actions?: React.ReactNode }) {
   return (
     <div className="shead">
       <button className="iconbtn ghost" aria-label="Back" onClick={onBack}><ArrowLeft size={22} /></button>
       <div className="shead-main">{children}</div>
+      {actions && <div className="shead-actions">{actions}</div>}
     </div>
+  );
+}
+
+/** Star + share buttons for a header. */
+function HeadActions({ starred, onStar, starLabel, shareTitle, shareParams }: { starred: boolean; onStar: () => void; starLabel: string; shareTitle: string; shareParams: Record<string, string> }) {
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <>
+      <button className={`roundbtn sm${starred ? ' starred' : ''}`} aria-pressed={starred} aria-label={starLabel} onClick={onStar}><Star size={19} /></button>
+      <button className="roundbtn sm" aria-label="Share" onClick={async () => {
+        const r = await share(shareTitle, shareParams);
+        if (r === 'copied') { setNote('Link copied'); setTimeout(() => setNote(null), 1800); }
+      }}><Share2 size={18} /></button>
+      {note && <span className="toastlet" role="status">{note}</span>}
+    </>
   );
 }
 
@@ -62,6 +80,10 @@ export function RouteScreen({ data, stopHub, id, dir, focusHub }: { data: Data; 
   const detail = useRouteDetail(id);
   const vehicles = useVehicles(id);
   const operator = useOperator(id);
+  const favs = useFavs();
+  const [tab, setTab] = useState<'stops' | 'status'>('stops');
+  const lineIssues = useIssues([id]);
+  const issuesNow = lineIssues.filter((i) => i.now);
   const [di, setDi] = useState(0);
   useEffect(() => {
     if (!detail) return;
@@ -125,13 +147,21 @@ export function RouteScreen({ data, stopHub, id, dir, focusHub }: { data: Data; 
   const head = rows[0]?.colour ?? NEUTRAL;
   return (
     <>
-      <Header onBack={back}>
+      <Header onBack={back} actions={<HeadActions starred={favs.routes.includes(id)} onStar={() => toggleRoute(id)} starLabel={`Star route ${id}`} shareTitle={`Route ${id}: ${route.a} ↔ ${route.b}`} shareParams={{ route: id }} />}>
         <span className="nbadge" style={{ background: head }}>{id}</span>
         <span className="shead-text">
           <b>{route.a} ↔ {route.b}</b>
           <small>{operator && <>{operator}<span className="dot" /></>}{rows.length} stops{vehicles ? <> <span className="dot" /> <LiveIcon /> {liveCount} bus{liveCount === 1 ? '' : 'es'} live</> : ''}</small>
         </span>
       </Header>
+      <div className="dirtabs pagetabs" role="tablist" aria-label="Route page">
+        <button role="tab" aria-selected={tab === 'stops'} onClick={() => setTab('stops')}>Stops</button>
+        <button role="tab" aria-selected={tab === 'status'} onClick={() => setTab('status')}>
+          Status {issuesNow.length ? <span className="tabdot bad" aria-label={`${issuesNow.length} issues`}>{issuesNow.length}</span> : <CircleCheck size={15} className="okicon" aria-label="Good service" />}
+        </button>
+      </div>
+      {tab === 'status' && <RouteStatus issues={lineIssues} rows={rows} />}
+      {tab === 'stops' && <>
       <div className="routeissues-wrap"><RouteIssues line={id} /></div>
       {detail && detail.dirs.length > 1 && (
         <div className="dirtabs" role="tablist" aria-label="Direction">
@@ -195,6 +225,7 @@ export function RouteScreen({ data, stopHub, id, dir, focusHub }: { data: Data; 
           })}
         </ol>
       </div>
+      </>}
     </>
   );
 }
@@ -202,6 +233,7 @@ export function RouteScreen({ data, stopHub, id, dir, focusHub }: { data: Data; 
 // ---------------------------------------------------------------- place screen
 export function PlaceScreen({ data, stopHub, hub, stop }: { data: Data; stopHub: Map<string, string>; hub: string; stop?: { id: string; lat: number; lon: number } }) {
   const { back, openRoute, setFocus, openJourney } = useStore();
+  const favs = useFavs();
   const h = data.hubs.get(hub);
   // distances from the stop you tapped (or the place's centre)
   const pos = useMemo(() => (stop ? { lat: stop.lat, lon: stop.lon } : h ? { lat: h.lat, lon: h.lon } : null), [h, stop]);
@@ -229,7 +261,7 @@ export function PlaceScreen({ data, stopHub, hub, stop }: { data: Data; stopHub:
   const routes = (h.routes.map((r) => data.routes.get(r)).filter(Boolean) as Route[]).sort((a, b) => routeSort(a.id, b.id));
   return (
     <>
-      <Header onBack={back}>
+      <Header onBack={back} actions={<HeadActions starred={favs.stops.some((x) => x.hub === hub)} onStar={() => toggleStop({ hub, name: h.name })} starLabel={`Star ${h.name}`} shareTitle={`${h.name}: live bus times`} shareParams={{ place: hub }} />}>
         <span className={`disc${h.major ? '' : ' minor'}`} style={{ background: h.colour }} />
         <span className="shead-text">
           <b>{h.name}</b>
@@ -346,5 +378,56 @@ export function VehicleScreen({ data, stopHub, id, line }: { data: Data; stopHub
         {v && <p className="fineprint">Live from TfL, updated every 15 seconds.</p>}
       </div>
     </>
+  );
+}
+
+// ---------------------------------------------------------------- route status tab
+type StatusIssue = ReturnType<typeof useIssues>[number];
+const when = (i: StatusIssue) => {
+  if (!i.from) return '';
+  const f = (d: string) => new Date(d).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `${f(i.from)} to ${f(i.to!)}`;
+};
+/** Which of this route's stops a notice talks about (TfL's text names roads and stops). */
+function affected(i: StatusIssue, rows: { name: string; naptan: string }[]) {
+  const text = i.reason.toLowerCase();
+  const hits = new Set<number>();
+  rows.forEach((r, k) => {
+    if (i.stops.includes(r.naptan)) { hits.add(k); return; }
+    const main = r.name.toLowerCase().split(' / ')[0].replace(/ (station|stn)$/, '');
+    if (main.length >= 6 && text.includes(main)) hits.add(k);
+  });
+  return [...hits].sort((a, b) => a - b);
+}
+function RouteStatus({ issues, rows }: { issues: StatusIssue[]; rows: { name: string; naptan: string; colour: string }[] }) {
+  const now = issues.filter((i) => i.now), later = issues.filter((i) => !i.now);
+  const Card = ({ i }: { i: StatusIssue }) => {
+    const hit = affected(i, rows);
+    const lo = hit.length ? Math.max(0, hit[0] - 1) : 0, hi = hit.length ? Math.min(rows.length - 1, hit[hit.length - 1] + 1) : -1;
+    return (
+      <article className={`statcard${i.now ? ' now' : ''}`}>
+        <h5><CircleAlert size={18} aria-hidden="true" /> {i.kind === 'PlannedWork' ? 'Planned works' : i.kind === 'RealTime' ? 'Disruption' : (i.kind ?? i.status).replace(/([a-z])([A-Z])/g, '$1 $2')}</h5>
+        {i.from && <small className="muted">{when(i)}</small>}
+        <p>{i.reason}</p>
+        {hit.length > 0 && hi - lo <= 14 && (
+          <ol className="minidiag" aria-label="Affected stops">
+            {rows.slice(lo, hi + 1).map((r, k) => (
+              <li key={r.naptan} className={hit.includes(lo + k) ? 'hit' : ''} style={{ ['--c' as string]: r.colour }}>
+                <span className="md-rail" aria-hidden="true" /><span>{r.name}</span>{hit.includes(lo + k) && <em>affected</em>}
+              </li>
+            ))}
+          </ol>
+        )}
+      </article>
+    );
+  };
+  return (
+    <div className="nlist" data-vaul-no-drag>
+      {!issues.length && <p className="notice okbox"><CircleCheck size={17} aria-hidden="true" /> Good service. No diversions or works reported by TfL.</p>}
+      {now.length > 0 && <h4 className="sec">Now</h4>}
+      {now.map((i, k) => <Card key={'n' + k} i={i} />)}
+      {later.length > 0 && <h4 className="sec">Coming up</h4>}
+      {later.map((i, k) => <Card key={'l' + k} i={i} />)}
+    </div>
   );
 }

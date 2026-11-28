@@ -9,6 +9,7 @@ import { loadRouteDetail, PlaceScreen, RouteScreen, VehicleScreen, useOperator, 
 import { JourneyScreen } from './journey';
 import { warmPlanner } from '../router/client';
 import { HomeExtras, UpdatesScreen } from './home';
+import { PlacesScreen, QuickPanel, RoutesScreen } from './quick';
 import { loadPlans } from './plans';
 
 const HEADER_PX = 0; // no app header on the live map
@@ -237,12 +238,14 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry,
       <Drawer.Portal>
         <Drawer.Content className="nsheet" style={{ height: vh - HEADER_PX - 64 }} aria-describedby={undefined}>
           <Drawer.Handle className="handle" />
-          {top.type !== 'nearby' && <Drawer.Title className="sr-only">{top.type === 'route' ? `Route ${top.id}` : top.type === 'journey' ? 'Journey' : top.type === 'updates' ? 'Service updates' : top.type === 'vehicle' ? `Bus ${top.id}` : 'Stop'}</Drawer.Title>}
+          {top.type !== 'nearby' && <Drawer.Title className="sr-only">{top.type === 'route' ? `Route ${top.id}` : top.type === 'journey' ? 'Journey' : top.type === 'updates' ? 'Service updates' : top.type === 'vehicle' ? `Bus ${top.id}` : top.type === 'routes' ? 'All routes' : top.type === 'places' ? 'Your places' : 'Stop'}</Drawer.Title>}
           {top.type === 'route' && <RouteScreen key={`r-${top.id}-${stack.length}`} data={data} stopHub={stopHub} id={top.id} dir={top.dir} focusHub={top.focusHub} />}
           {top.type === 'journey' && <JourneyScreen key={`j-${stack.length}`} data={data} pos={pos} to={top.to} plan={top.planId ? loadPlans().find((x) => x.id === top.planId) : undefined} />}
           {top.type === 'updates' && <UpdatesScreen data={data} nearbyLines={nearbyLines} />}
           {top.type === 'place' && <PlaceScreen key={`p-${top.hub}-${stack.length}`} data={data} stopHub={stopHub} hub={top.hub} stop={top.stop} />}
           {top.type === 'vehicle' && <VehicleScreen key={`v-${top.id}`} data={data} stopHub={stopHub} id={top.id} line={top.line} />}
+          {top.type === 'routes' && <RoutesScreen key={`rs-${stack.length}`} data={data} filter={top.filter} />}
+          {top.type === 'places' && <PlacesScreen data={data} />}
           {top.type === 'nearby' && <>
           <div className="nsearch">
             <Search size={20} aria-hidden="true" />
@@ -279,6 +282,7 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, error, retry,
                 {!pos && !error && <p className="empty">Getting your location…</p>}
                 {pos && !stops && !error && <p className="empty">Finding bus stops near you…</p>}
                 {stops && !stops.length && <p className="empty">No bus stops within 400 m.</p>}
+                <QuickPanel data={data} nearbyLines={nearbyLines} />
                 <HomeExtras data={data} nearbyLines={nearbyLines} />
                 {cards.length > 0 && <h4 className="sec">Buses near you</h4>}
                 {cards.map((c) => <CardView key={c.line} card={c} />)}

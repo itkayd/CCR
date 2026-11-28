@@ -10,7 +10,7 @@ export interface Overlay { stops: { lon: number; lat: number; c: string; hub: st
 export interface Focus { lat: number; lon: number; zoom: number }
 export interface Place { name: string; lat?: number; lon?: number; query?: string }
 export interface Trip { legs: { mode: string; c: string; path: [number, number][] }[]; points: { lon: number; lat: number; kind: 'start' | 'end' | 'change' | 'via'; c: string; label?: string }[] }
-export type Screen = { type: 'journey'; to: Place; planId?: string } | { type: 'updates' } | { type: 'vehicle'; id: string; line: string } | { type: 'nearby' } | { type: 'route'; id: string; dir?: string; focusHub?: string } | { type: 'place'; hub: string; stop?: { id: string; lat: number; lon: number } };
+export type Screen = { type: 'journey'; to: Place; planId?: string } | { type: 'updates' } | { type: 'routes'; filter?: 'day' | 'night' | 'tram' | 'fav' } | { type: 'places' } | { type: 'vehicle'; id: string; line: string } | { type: 'nearby' } | { type: 'route'; id: string; dir?: string; focusHub?: string } | { type: 'place'; hub: string; stop?: { id: string; lat: number; lon: number } };
 export type MapProvider = 'google' | 'openfreemap' | 'versatiles';
 const PROVIDER_KEY = 'busline.mapProvider';
 const savedProvider = (): MapProvider => {
@@ -25,6 +25,8 @@ interface State {
   setMe: (p: { lat: number; lon: number } | null) => void;
   openJourney: (to: Place, planId?: string) => void;
   openUpdates: () => void;
+  openRoutes: (filter?: 'day' | 'night' | 'tram' | 'fav') => void;
+  openPlaces: () => void;
   /** set while a journey search runs: the map 'searches' the network */
   searching: { from: { lat: number; lon: number }; to: Place } | null;
   setSearching: (s: State['searching']) => void;
@@ -64,6 +66,8 @@ export const useStore = create<State>((set, get) => ({
   me: null,
   setMe: (me) => set({ me }),
   openJourney: (to, planId) => set({ stack: [...get().stack, { type: 'journey', to, planId }], route: null }),
+  openRoutes: (filter) => set({ stack: [...get().stack, { type: 'routes', filter }], route: null }),
+  openPlaces: () => set({ stack: [...get().stack, { type: 'places' }], route: null }),
   openUpdates: () => set({ stack: [...get().stack, { type: 'updates' }], route: null }),
   searching: null,
   setSearching: (searching) => set({ searching }),
