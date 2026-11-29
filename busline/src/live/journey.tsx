@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownUp, Navigation, ArrowLeft, ArrowRight, Bell, BookmarkPlus, Bus, CalendarClock, Clock, Footprints, LocateFixed, MapPin, Plus, Search, Shuffle, TrainFront, TrainFrontTunnel, TramFront, X } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDownUp, Repeat2, Navigation, ArrowLeft, ArrowRight, Bell, BookmarkPlus, Bus, CalendarClock, Clock, Footprints, LocateFixed, MapPin, Plus, Search, Shuffle, TrainFront, TrainFrontTunnel, TramFront, X } from 'lucide-react';
 import { isRail, lineName, railMeta, vehicleWord } from '../lib/lines';
 import { NEUTRAL } from '../lib/colour';
 import { colourAt, isTram, lineLabel, TRAM_COLOUR, type Data } from '../lib/data';
@@ -157,6 +157,56 @@ function LineBadge({ data, l }: { data: Data; l: ULeg }) {
   );
 }
 
+// ---------------------------------------------------------------- changes
+const stopLabel = (u: UStop) => `${u.name}${u.letter ? ` (Stop ${u.letter})` : ''}`;
+/** Live check of the connection: when the next one leaves after you get to the change point. */
+function useConnection(to: ULeg, arriveAt: Date) {
+  const [c, setC] = useState<{ gap: number; next: number | null } | null | undefined>(undefined);
+  const soon = arriveAt.getTime() - Date.now() < 45 * 60_000; // live times only help for trips starting now
+  useEffect(() => {
+    if (!soon || !to.from.id || !to.line) return;
+    let live = true;
+    fetch(`/api/arrivals?ids=${to.from.id}`).then((r) => r.json()).then((d) => {
+      if (!live) return;
+      const reach = (arriveAt.getTime() - Date.now()) / 1000 + (to.entryMin ?? 0) * 60;
+      const xs = pickArrivals(d.arrivals ?? [], to).map((a) => a.eta).filter((e) => e >= reach + 20).sort((a, b) => a - b);
+      setC(xs.length ? { gap: Math.round((xs[0] - reach) / 60), next: xs[1] !== undefined ? Math.round((xs[1] - reach) / 60) : null } : null);
+    }).catch(() => live && setC(null));
+    return () => { live = false; };
+  }, [soon, to.from.id, to.line]); // eslint-disable-line react-hooks/exhaustive-deps
+  return soon ? c : null;
+}
+/** One step that says how to change: stay put, cross to another stop, or change platforms. */
+function ChangeStep({ from, walk, to }: { from: ULeg; walk?: ULeg; to: ULeg }) {
+  const arriveAt = walk ? new Date(walk.dep.getTime() + walk.minutes * 60_000) : new Date(from.dep.getTime() + from.minutes * 60_000);
+  const conn = useConnection(to, arriveAt);
+  const toRail = isRail(to.line), fromRail = isRail(from.line);
+  const word = vehicleWord(to.line);
+  const toName = railMeta(to.line) && !isTram(to.line) ? lineName(to.line!) : isTram(to.line) ? 'tram' : `bus ${to.line}`;
+  // "the Victoria line", "the tram", but "bus 25"
+  const the = word === 'bus' ? toName : `the ${toName}`;
+  const The = the[0].toUpperCase() + the.slice(1);
+  let how: React.ReactNode;
+  if (!walk && fromRail && toRail) how = <>Same station: follow the signs for <b>{the}</b>{to.towards ? <> towards {to.towards}</> : ''}</>;
+  else if (!walk) how = <>Stay at the same stop{to.from.letter ? <> (Stop {to.from.letter})</> : ''} for <b>{the}</b></>;
+  else if (toRail) how = <>Walk {walk.metres} m into {to.from.name} station for <b>{the}</b></>;
+  else if (fromRail) how = <>Leave the station and walk {walk.metres} m to <b>{stopLabel(to.from)}</b></>;
+  else how = <>Walk {walk.metres} m to <b>{stopLabel(to.from)}</b>{walk.metres > 60 ? ', it may be across the road' : ''}</>;
+  return (
+    <li className="leg change">
+      <span className="leg-time">{time(arriveAt)}</span>
+      <span className="leg-rail" aria-hidden="true" />
+      <div className="leg-body">
+        <b><Repeat2 size={15} aria-hidden="true" /> Change at {from.to.name}{walk ? <span className="muted"> · {walk.minutes} min</span> : ''}</b>
+        <span>{how}</span>
+        {conn
+          ? <span className={`conn${conn.gap <= 1 ? ' tight' : ''}`}><LiveIcon /> {conn.gap <= 1 ? `Tight: ${the} leaves about when you get there` : `Next ${toName} about ${conn.gap} min after you get there`}{conn.next !== null ? `, then ${conn.next} min` : ''}</span>
+          : to.everyMin > 0 && <span className="muted">{The} runs every {to.everyMin} min here{to.everyMin <= 12 ? ', so no need to rush' : ''}</span>}
+      </div>
+    </li>
+  );
+}
+
 // ---------------------------------------------------------------- pieces
 /** The "searching" view: route badges in their colours light up one after another. */
 function Searching({ data, to }: { data: Data; to: Place }) {
@@ -200,7 +250,10 @@ function LegList({ data, j, liveEta, issues }: { data: Data; j: UJourney; liveEt
   return (
     <ol className="legs">
       {j.legs.map((l, i) => (
-        <li key={i} className={`leg ${l.mode}`} style={{ ['--c' as string]: l.mode === 'bus' ? legColour(data, l) : '#8A9692' }}>
+        <Fragment key={i}>
+        {l.mode === 'bus' && j.legs[i - 1]?.mode === 'bus' && <ChangeStep from={j.legs[i - 1]} to={l} />}
+        {l.mode === 'walk' && j.legs[i - 1]?.mode === 'bus' && j.legs[i + 1]?.mode === 'bus' ? <ChangeStep from={j.legs[i - 1]} walk={l} to={j.legs[i + 1]} /> : (
+        <li className={`leg ${l.mode}`} style={{ ['--c' as string]: l.mode === 'bus' ? legColour(data, l) : '#8A9692' }}>
           <span className="leg-time">{time(l.dep)}</span>
           <span className="leg-rail" aria-hidden="true" />
           <div className="leg-body">
@@ -229,6 +282,8 @@ function LegList({ data, j, liveEta, issues }: { data: Data; j: UJourney; liveEt
             )}
           </div>
         </li>
+        )}
+        </Fragment>
       ))}
       <li className="leg end"><span className="leg-time">{time(j.arrive)}</span><span className="leg-rail" aria-hidden="true" /><div className="leg-body"><b><MapPin size={15} aria-hidden="true" /> Arrive</b></div></li>
     </ol>

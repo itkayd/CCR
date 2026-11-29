@@ -622,3 +622,11 @@ button.busnow { border: 0; cursor: pointer; font: inherit; font-size: 12px; font
 .st-note { margin: 4px 0 2px; color: var(--muted); font-size: 13px; }
 .st-head { flex-wrap: wrap; row-gap: 6px; }
 .st-lines { flex-basis: 100%; max-width: none; justify-content: flex-start; padding-left: 44px; }
+
+/* ---------------------------------------------------------------- changes */
+.leg.change .leg-rail::before { background: repeating-linear-gradient(to bottom, var(--muted) 0 3px, transparent 3px 7px); }
+.leg.change .leg-body { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 12px; padding: 8px 10px; margin: 4px 0; }
+.leg.change .leg-body > b svg { color: var(--accent); }
+.leg.change .leg-body > b .muted { font-weight: 600; }
+.conn { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: var(--accent); }
+.conn.tight { color: #B5531B; }

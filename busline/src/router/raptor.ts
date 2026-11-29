@@ -23,6 +23,13 @@ export const STATION_TIME: Record<string, { entry: number; exit: number }> = {
 };
 /** Walking further is worth it for a train: max walk to a station vs to a bus stop. */
 const RAIL_ACCESS_M = 1200, RAIL_TRANSFER_M = 450;
+/** s, getting off and finding the next stop */
+const CHANGE_S = 90;
+/** Choosing where to change: walking is worth 0.4 s extra per metre, and any walk at all
+ *  (finding another stop, maybe crossing a road) costs 45 s more than staying put. */
+const WALK_DISLIKE_PER_M = 0.4, WALK_CHANGE_DISLIKE_S = 45;
+/** s, real time to find another stop (and often cross the road) when a change means a walk */
+const FIND_STOP_S = 30;
 
 export interface PlanOptions {
   /** seconds since London midnight, for picking day/night routes */
@@ -112,7 +119,7 @@ export class Router {
     const n = stops.id.length;
     // outer-London cross trips can need 5-6 buses
     const walk = o.walkSpeed ?? 1.3, maxRides = o.maxRides ?? 6, access = o.maxAccessM ?? 800;
-    const TRANSFER_PENALTY = 90; // s, getting off and finding the next stop
+    const TRANSFER_PENALTY = CHANGE_S;
     const night = o.clock < 5 * 3600 || o.clock > 24 * 3600 - 1800;
     // how often each pattern runs at this day and time (0 = not running)
     const dayType = o.day === 6 ? 1 : o.day === 0 ? 2 : 0;
@@ -189,7 +196,7 @@ export class Router {
       const sources = [...improved].sort((u, v) => A[u] - A[v]);
       for (const s of sources) for (const { to: x, m } of this.foot[s]) {
         if (ptype[k][s] !== 2) break;
-        const t = A[s] + m / walk;
+        const t = A[s] + m / walk + (m > 15 ? FIND_STOP_S : 0);
         if (t < A[x] && t < best[x]) { A[x] = t; best[x] = t; ptype[k][x] = 3; pa[k][x] = s; pb[k][x] = Math.round(m); marked.add(x); }
       }
       // best way to finish with k rides
@@ -202,7 +209,7 @@ export class Router {
       // keep it only if it beats fewer rides by a worthwhile margin
       if (bestStop >= 0 && bestT < bestTotal - (results.length ? 120 : 0)) {
         bestTotal = Math.min(bestTotal, bestT);
-        results.push(this.backtrack(k, bestStop, bestT, egress.get(bestStop)!, from, to, arr, ptype, pa, pb, pc, walk));
+        results.push(this.betterChanges(this.backtrack(k, bestStop, bestT, egress.get(bestStop)!, from, to, arr, ptype, pa, pb, pc, walk), walk));
       }
     }
     if (direct < 2000) {
@@ -242,6 +249,63 @@ export class Router {
     return [...new Set(out)].sort((a, b) => a.seconds - b.seconds);
   }
 
+  /**
+   * Best place to change. When two routes share a stretch (or run on parallel roads),
+   * the search can hand over at any of several stops that are equally fast. For each
+   * change, try every stop pair (same stop, or a short walk) and pick the quickest,
+   * preferring no walk, then the shortest walk: never more than a minute slower.
+   */
+  private betterChanges(plan: Plan, walk: number): Plan {
+    const { patterns, stops } = this.net;
+    const legs = plan.legs.slice();
+    const rideIdx = () => legs.map((l, i) => (l.mode === 'bus' ? i : -1)).filter((i) => i >= 0);
+    for (let n = 0; n < rideIdx().length - 1; n++) {
+      const ri = rideIdx(), i1 = ri[n], i2 = ri[n + 1];
+      const L1 = legs[i1] as BusLeg, L2 = legs[i2] as BusLeg;
+      const P = patterns[L1.pattern], Q = patterns[L2.pattern];
+      const p0 = P.s.indexOf(L1.board), pOld = P.s.indexOf(L1.alight, p0 + 1);
+      const q1 = Q.s.lastIndexOf(L2.alight), qOld = Q.s.lastIndexOf(L2.board, q1 - 1);
+      if (p0 < 0 || pOld < 0 || q1 < 0 || qOld < 0) continue;
+      const between = legs.slice(i1 + 1, i2).find((l) => l.mode === 'walk') as WalkLeg | undefined;
+      const waitQ = Math.min((this.headwayNow[L2.pattern] || Q.h) / 2, 15 * 60);
+      const limit = this.railStop[L1.alight] || this.railStop[L2.board] || P.m || Q.m ? RAIL_TRANSFER_M : 300;
+      // time from boarding L1 to arriving at the end of L2, via change a → b
+      const cost = (a: number, b: number, m: number) => (P.t[a] - P.t[p0]) + L1.exit + m / walk + (m > 15 ? FIND_STOP_S : 0) + CHANGE_S + L2.entry + waitQ + (Q.t[q1] - Q.t[b]);
+      const score = (a: number, b: number, m: number) => cost(a, b, m) + m * WALK_DISLIKE_PER_M + (m > 15 ? WALK_CHANGE_DISLIKE_S : 0);
+      const oldM = between?.metres ?? 0;
+      const oldT = cost(pOld, qOld, oldM);
+      let best = { a: pOld, b: qOld, m: oldM, sc: score(pOld, qOld, oldM) };
+      for (let a = p0 + 1; a < P.s.length; a++) {
+        const sa = P.s[a];
+        for (let b = 0; b < q1; b++) {
+          const sb = Q.s[b];
+          const m = sa === sb ? 0 : dist(stops.lat[sa], stops.lon[sa], stops.lat[sb], stops.lon[sb]);
+          if (m > limit) continue;
+          if (cost(a, b, m) > oldT + 60) continue; // never more than a minute slower
+          const sc = score(a, b, m);
+          if (sc < best.sc - 1) best = { a, b, m, sc };
+        }
+      }
+      if (best.a === pOld && best.b === qOld) continue;
+      const delta = cost(best.a, best.b, best.m) - oldT;
+      const sa = P.s[best.a], sb = Q.s[best.b];
+      const nL1: BusLeg = { ...L1, alight: sa, stops: P.s.slice(p0, best.a + 1), ride: P.t[best.a] - P.t[p0] };
+      const changeAt = L1.start + L1.entry + L1.wait + nL1.ride + L1.exit;
+      const w: WalkLeg | null = best.m > 15 ? { mode: 'walk', from: this.pt(sa), to: this.pt(sb), seconds: best.m / walk + FIND_STOP_S, metres: best.m, start: changeAt } : null;
+      const nL2: BusLeg = { ...L2, board: sb, stops: Q.s.slice(best.b, q1 + 1), ride: Q.t[q1] - Q.t[best.b], start: changeAt + (w ? w.seconds : 0), wait: CHANGE_S + waitQ };
+      legs.splice(i1, i2 - i1 + 1, ...[nL1, ...(w ? [w] : []), nL2]);
+      // later legs move by the time difference
+      const after = legs.indexOf(nL2) + 1;
+      for (let k = after; k < legs.length; k++) legs[k] = { ...legs[k], start: legs[k].start + delta } as Leg;
+      plan = { ...plan, seconds: plan.seconds + delta };
+    }
+    return {
+      ...plan, legs,
+      rides: legs.filter((l) => l.mode === 'bus').length,
+      walkMetres: legs.reduce((t, l) => t + (l.mode === 'walk' ? l.metres : 0), 0),
+    };
+  }
+
   private pt(s: number): Pt { const st = this.net.stops; return { name: st.name[s], lat: st.lat[s], lon: st.lon[s], stop: s }; }
 
   private backtrack(k: number, stop: number, total: number, egressM: number, from: { lat: number; lon: number; name?: string }, to: { lat: number; lon: number; name?: string },
@@ -254,7 +318,7 @@ export class Router {
       const type = ptype[r][s];
       if (type === 3) { // walked from another stop this round
         const from = pa[r][s];
-        legs.push({ mode: 'walk', from: this.pt(from), to: this.pt(s), seconds: pb[r][s] / walk, metres: pb[r][s], start: arr[r][from] });
+        legs.push({ mode: 'walk', from: this.pt(from), to: this.pt(s), seconds: pb[r][s] / walk + (pb[r][s] > 15 ? FIND_STOP_S : 0), metres: pb[r][s], start: arr[r][from] });
         s = from; continue;
       }
       if (type === 2) { // rode a bus
