@@ -93,3 +93,11 @@ test('the planner network has trains and trams, with sane running times', () => 
   for (const m of ['tube', 'dlr', 'overground', 'elizabeth-line', 'tram', 'national-rail']) assert.ok(modes.has(m), `no ${m}`);
   for (const p of net.patterns) for (let i = 1; i < p.t.length; i++) assert.ok(p.m ? p.t[i] > p.t[i - 1] : p.t[i] >= p.t[i - 1], `${p.r} ${p.d} times go backwards at ${i}`);
 });
+
+test('every National Rail / Overground / Elizabeth line station has a National Rail code (for live platforms)', async () => {
+  const { CRS } = await import('../api/_crs.ts');
+  const net = JSON.parse(readFileSync(join(dir, 'network.json'), 'utf8'));
+  const missing = new Set<string>();
+  for (const p of net.patterns) if (p.m === 'national-rail') for (const s of p.s) { const id = net.stops.id[s]; if (id.startsWith('910G') && !CRS[id]) missing.add(`${id} ${net.stops.name[s]}`); }
+  assert.deepEqual([...missing], []);
+});

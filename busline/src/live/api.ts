@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 export interface NearbyStop { id: string; name: string; letter: string; towards: string; lat: number; lon: number; lines: string[]; tram?: boolean }
-export interface Arrival { stop: string; line: string; dir: string; dest: string; eta: number; at: string; vehicle: string; mode?: string; platform?: string | null }
+export interface Arrival { stop: string; line: string; dir: string; dest: string; eta: number; at: string; vehicle: string; mode?: string; platform?: string | null; status?: string | null; sched?: string | null }
 /** A train station near you (several TfL ids when Tube, Overground etc. share a name). */
 export interface NearbyStation { ids: string[]; name: string; lat: number; lon: number; distance: number; lines: string[]; modes: string[] }
 export interface LatLon { lat: number; lon: number }
@@ -64,10 +64,10 @@ export function useNearby(pos: LatLon | null) {
 }
 
 /** Live arrivals for a set of stops, refreshed every 30 s while `active` and the tab is visible. */
-export function useArrivals(ids: string[], active: boolean) {
+export function useArrivals(ids: string[], active: boolean, lines: string[] = []) {
   const [arrivals, setArrivals] = useState<Arrival[] | null>(null);
   const [updated, setUpdated] = useState<Date | null>(null);
-  const key = ids.join(',');
+  const key = ids.join(',') + (lines.length ? `&lines=${lines.join(',')}` : '');
   useEffect(() => {
     if (!key || !active) return;
     let live = true, timer = 0;

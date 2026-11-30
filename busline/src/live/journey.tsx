@@ -28,6 +28,8 @@ interface ULeg {
   from: UStop; to: UStop; stops: number; path: [number, number][]; waitMin: number; everyMin: number; metres: number;
   /** trains/trams: mode, TfL direction, minutes from street to platform */
   m?: string; dir?: string; entryMin?: number;
+  /** trains: stations after you get off (a train to any of them goes your way) */
+  ahead?: string[];
 }
 interface UJourney { minutes: number; start: Date; arrive: Date; rides: number; walkMetres: number; legs: ULeg[] }
 
@@ -53,7 +55,7 @@ function toUi(plan: Plan, st: { id: string[]; name: string[]; letter: string[]; 
     return {
       stopList: l.stops.map((s) => ({ id: st.id[s], name: st.name[s], lat: st.lat[s], lon: st.lon[s] })),
       mode: 'bus', minutes: Math.max(1, Math.round(l.ride / 60)), dep: new Date(now + (l.start + l.entry + l.wait) * 1000), line: l.route, towards: l.towards,
-      m: l.m, dir: l.dir, entryMin: Math.round(l.entry / 60),
+      m: l.m, dir: l.dir, entryMin: Math.round(l.entry / 60), ahead: l.ahead,
       from: stop(l.board, { name: '', lat: 0, lon: 0 }), to: stop(l.alight, { name: '', lat: 0, lon: 0 }), stops: l.stops.length - 1,
       path: l.stops.map((s) => [st.lon[s], st.lat[s]] as [number, number]), waitMin: Math.round(l.wait / 60), everyMin: Math.round(l.headway / 60), metres: 0,
     };
@@ -100,7 +102,7 @@ function useFirstBusLive(j: UJourney | undefined) {
     if (!first?.from.id || !first.line) return;
     let live = true;
     setEta(undefined);
-    fetch(`/api/arrivals?ids=${first.from.id}`).then((r) => r.json())
+    fetch(arrivalsUrl(first.from.id, first.line)).then((r) => r.json())
       .then((d) => { if (!live) return; const a = pickArrivals(d.arrivals ?? [], first)[0]; setEta(a ? a.eta : null); })
       .catch(() => live && setEta(null));
     return () => { live = false; };
@@ -109,38 +111,61 @@ function useFirstBusLive(j: UJourney | undefined) {
 }
 
 // ---------------------------------------------------------------- trains: platforms
-interface LiveArr { line: string; dir: string; dest: string; eta: number; platform?: string | null }
-/** Arrivals for this leg's line and direction (TfL's direction, else the destination). */
+interface LiveArr { line: string; dir: string; dest: string; eta: number; platform?: string | null; status?: string | null; sched?: string | null; calls?: string[] }
+/** Live times for a stop; trains also need the line (Overground, Elizabeth line, National Rail). */
+const arrivalsUrl = (stop: string, line: string | null | undefined) => `/api/arrivals?ids=${stop}${isRail(line) ? `&lines=${line}` : ''}`;
+const normStation = (s: string) => s.toLowerCase().replace(/['’]/g, '').replace(/\(.*?\)/g, '').replace(/^london /, '').replace(/[^a-z0-9]+/g, ' ').trim();
+/** Departures for this leg's line going your way: TfL's direction where it gives one, else a
+ *  train whose destination (or calling points) is where you get off or beyond. */
 function pickArrivals(all: LiveArr[], l: ULeg): LiveArr[] {
-  const same = all.filter((a) => a.line === l.line);
+  const same = all.filter((a) => a.line === l.line && a.status !== 'Cancelled');
   if (!railMeta(l.line) || isTram(l.line)) return same;
   const byDir = same.filter((a) => a.dir && a.dir === l.dir);
   if (byDir.length) return byDir;
+  const goes = new Set([l.to.name, ...(l.ahead ?? [])].map(normStation));
+  const fits = (a: LiveArr) => [a.dest, ...(a.calls ?? [])].some((x) => x.split(' & ').some((d) => goes.has(normStation(d))));
+  const ours = same.filter(fits);
+  if (ours.length) return ours;
   const towards = l.towards.toLowerCase();
-  const byDest = same.filter((a) => towards && a.dest.toLowerCase().includes(towards.split(' ')[0]));
-  return byDest.length ? byDest : same.filter((a) => !a.dir);
+  return same.filter((a) => !a.dir && towards && a.dest.toLowerCase().includes(towards.split(' ')[0]));
 }
 /** Live platform for a train leg ("Northbound - Platform 3"), if TfL publishes one. */
 function usePlatform(l: ULeg | undefined, on: boolean) {
-  const [p, setP] = useState<{ platform: string | null; eta: number | null; dest: string } | null | undefined>(undefined);
+  const [p, setP] = useState<{ platform: string | null; eta: number | null; dest: string; status: string | null; sched: string | null } | null | undefined>(undefined);
   useEffect(() => {
     if (!on || !l || !isRail(l.line) || !l.from.id) return;
     let live = true;
-    fetch(`/api/arrivals?ids=${l.from.id}`).then((r) => r.json()).then((d) => {
+    // the train you'll catch: the first one going your way after you can reach the platform
+    const reach = Math.max(0, (l.dep.getTime() - Date.now()) / 1000 - (l.waitMin ?? 0) * 60);
+    fetch(arrivalsUrl(l.from.id, l.line)).then((r) => r.json()).then((d) => {
       if (!live) return;
       const xs = pickArrivals(d.arrivals ?? [], l);
-      const withP = xs.find((a) => a.platform);
-      setP(xs.length ? { platform: withP?.platform ?? null, eta: xs[0].eta, dest: xs[0].dest } : null);
+      const next = xs.find((a) => a.eta >= reach) ?? xs[0];
+      // platforms rarely change by train: borrow one from another train going the same way
+      const plat = next?.platform ?? xs.find((a) => a.platform)?.platform ?? null;
+      setP(next ? { platform: plat, eta: next.eta, dest: next.dest, status: next.status ?? null, sched: next.sched ?? null } : null);
     }).catch(() => live && setP(null));
     return () => { live = false; };
   }, [on, l?.from.id, l?.line, l?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
   return p;
 }
+/** "On time" (green), "Delayed" / "Expected 21:27" / "Cancelled" (red). */
+function TrainStatus({ status, sched }: { status?: string | null; sched?: string | null }) {
+  if (!status) return null;
+  const bad = status !== 'On time';
+  return <span className={`tstatus${bad ? ' bad' : ''}`}>{sched ? `${time(new Date(sched))} ` : ''}{status}</span>;
+}
 function PlatformLine({ l }: { l: ULeg }) {
   const p = usePlatform(l, true);
   if (p === undefined) return <span className="platform muted">Checking the platform…</span>;
-  if (p?.platform) return <span className="platform"><LiveIcon /> <b>{p.platform}</b>{p.eta !== null ? <><span className="dot" />next in {p.eta < 60 ? 'under a minute' : `${Math.floor(p.eta / 60)} min`}</> : ''}</span>;
-  return <span className="platform muted">Platform shown on the departure boards: look for <b>{l.towards}</b></span>;
+  if (p?.platform) return (
+    <span className="platform"><span className="platchip">{`Plat. ${p.platform.replace(/^.*Platform\s*/i, '')}`}</span>{/^(\w+bound)/i.exec(p.platform)?.[1] && <span className="muted">{/^(\w+bound)/i.exec(p.platform)![1]}</span>}
+      <TrainStatus status={p.status} sched={p.sched} />
+      {p.eta !== null && p.eta < 3600 ? <span className="muted"><LiveIcon /> {p.eta < 60 ? 'due' : `in ${Math.floor(p.eta / 60)} min`}</span> : ''}
+    </span>
+  );
+  if (p) return <span className="platform"><TrainStatus status={p.status} sched={p.sched} /><span className="muted">Platform not announced yet: it shows on the boards shortly before the train</span></span>;
+  return <span className="platform muted">{l.m === 'national-rail' ? 'National Rail platform shows on the station boards' : 'Platform shows on the station boards'}: look for <b>{l.towards}</b></span>;
 }
 const ModeIcon = ({ line, size = 15 }: { line: string | null; size?: number }) => {
   const m = railMeta(line)?.mode;
@@ -166,7 +191,7 @@ function useConnection(to: ULeg, arriveAt: Date) {
   useEffect(() => {
     if (!soon || !to.from.id || !to.line) return;
     let live = true;
-    fetch(`/api/arrivals?ids=${to.from.id}`).then((r) => r.json()).then((d) => {
+    fetch(arrivalsUrl(to.from.id, to.line)).then((r) => r.json()).then((d) => {
       if (!live) return;
       const reach = (arriveAt.getTime() - Date.now()) / 1000 + (to.entryMin ?? 0) * 60;
       const xs = pickArrivals(d.arrivals ?? [], to).map((a) => a.eta).filter((e) => e >= reach + 20).sort((a, b) => a - b);
@@ -414,7 +439,7 @@ export function LeaveCountdown({ leaveAt, j }: { leaveAt: number; j: UJourney | 
   useEffect(() => {
     if (!near || !first?.from.id || !first.line) return;
     let on = true;
-    const load = () => fetch(`/api/arrivals?ids=${first.from.id}`).then((r) => r.json()).then((d) => {
+    const load = () => fetch(arrivalsUrl(first.from.id, first.line)).then((r) => r.json()).then((d) => {
       if (!on) return;
       // first bus of this route you can still reach on foot
       const a = pickArrivals(d.arrivals ?? [], first).filter((x) => x.eta >= walkSec + 60 + (first.entryMin ?? 0) * 60)[0];
@@ -469,8 +494,8 @@ function LiveTrip({ legs, onStop }: { legs: ULeg[]; onStop: () => void }) {
   useEffect(() => {
     if (!nextLeg || (v && v.phase !== 'walk' && v.phase !== 'wait')) return;
     let on = true;
-    const load = () => fetch(`/api/arrivals?ids=${nextLeg.stopList[0].id}`).then((r) => r.json())
-      .then((d) => { if (on) { const a = (d.arrivals ?? []).find((x: { line: string }) => x.line === nextLeg.line); setEta(a ? a.eta : null); } }).catch(() => {});
+    const load = () => fetch(arrivalsUrl(nextLeg.stopList[0].id, nextLeg.line)).then((r) => r.json())
+      .then((d) => { if (on) { const a = pickArrivals(d.arrivals ?? [], nextLeg)[0]; setEta(a ? a.eta : null); } }).catch(() => {});
     load();
     const t = window.setInterval(load, 30_000);
     return () => { on = false; clearInterval(t); };

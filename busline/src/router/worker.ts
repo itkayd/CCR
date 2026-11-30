@@ -23,6 +23,12 @@ function compact(r: Router, plans: Plan[]): StopTable {
   const out: StopTable = { id: [], name: [], letter: [], lat: [], lon: [] };
   const remap = new Map<number, number>();
   for (const s of used) { remap.set(s, out.id.length); out.id.push(st.id[s]); out.name.push(st.name[s]); out.letter.push(st.letter[s]); out.lat.push(st.lat[s]); out.lon.push(st.lon[s]); }
+  // trains: the stations beyond where you get off (a train to any of them goes your way)
+  for (const p of plans) for (const l of p.legs) {
+    if (l.mode !== 'bus' || !l.m || l.m === 'tram') continue;
+    const P = r.net.patterns[l.pattern], i = P.s.indexOf(l.alight, P.s.indexOf(l.board) + 1);
+    l.ahead = i >= 0 ? P.s.slice(i + 1).map((s) => st.name[s]) : [];
+  }
   for (const p of plans) for (const l of p.legs) {
     if (l.mode === 'bus') { l.stops = l.stops.map((s) => remap.get(s)!); l.board = remap.get(l.board)!; l.alight = remap.get(l.alight)!; }
     else { if (l.from.stop !== undefined) l.from.stop = remap.get(l.from.stop); if (l.to.stop !== undefined) l.to.stop = remap.get(l.to.stop); }

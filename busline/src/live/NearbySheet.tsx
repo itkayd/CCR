@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Drawer } from 'vaul';
-import { Bus, Clock, MapPin, Navigation, Search, TramFront, X } from 'lucide-react';
+import { Bus, Clock, MapPin, Navigation, Search, TrainFront, TramFront, X } from 'lucide-react';
 import { NEUTRAL } from '../lib/colour';
 import { colourAt, isTram, lineLabel, routeSort, TRAM_COLOUR, type Data } from '../lib/data';
 import { useStore } from '../store/store';
@@ -10,7 +10,7 @@ import { JourneyScreen } from './journey';
 import { warmPlanner } from '../router/client';
 import { HomeExtras, UpdatesScreen } from './home';
 import { PlacesScreen, QuickPanel, QuickShortcuts, RoutesScreen } from './quick';
-import { StationsNearby } from './stations';
+import { LineStatusStrip, StationsNearby } from './stations';
 import { loadPlans } from './plans';
 
 const HEADER_PX = 0; // no app header on the live map
@@ -230,6 +230,10 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, stations, err
 
   useEffect(() => { if (top.type !== 'nearby' && snap === snaps[0]) setSnap(snaps[1]); }, [stack.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // All / Buses / Trains, remembered on this device
+  const [show, setShowState] = useState<'all' | 'bus' | 'train'>(() => { try { const v = localStorage.getItem('busline.show'); return v === 'bus' || v === 'train' ? v : 'all'; } catch { return 'all'; } });
+  const setShow = (v: 'all' | 'bus' | 'train') => { setShowState(v); try { localStorage.setItem('busline.show', v); } catch { /* private mode */ } };
+  const [allBuses, setAllBuses] = useState(false);
   const nearbyLines = useMemo(() => [...new Set((stops ?? []).flatMap((s) => s.lines))], [stops]);
   const cards = useMemo(() => (pos && stops ? buildCards(data, stopHub, pos, stops, arrivals) : []), [data, stopHub, pos, stops, arrivals]);
   const time = updated?.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -287,11 +291,31 @@ export function NearbySheet({ data, stopHub, pos, locState, stops, stations, err
                     {[0, 1, 2].map((k) => <div key={k} className="skelcard" aria-hidden="true"><span className="sk-badge" /><span className="sk-lines"><span /><span /></span><span className="sk-time" /></div>)}
                   </div>
                 )}
-                {stops && !stops.length && <p className="empty">No bus stops within 400 m.</p>}
+                {stops && (
+                  <div className="modetabs" role="tablist" aria-label="Show">
+                    {([['all', 'All', null], ['bus', 'Buses', Bus], ['train', 'Trains', TrainFront]] as const).map(([k, label, Icon]) => (
+                      <button key={k} role="tab" aria-selected={show === k} onClick={() => setShow(k)}>
+                        {Icon && <Icon size={16} aria-hidden="true" />}{label}
+                        {k === 'bus' && cards.length > 0 && <i>{cards.length}</i>}
+                        {k === 'train' && stations.length > 0 && <i>{stations.length}</i>}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <HomeExtras data={data} nearbyLines={nearbyLines} />
-                {cards.length > 0 && <h4 className="sec">Buses near you</h4>}
-                {cards.map((c) => <CardView key={c.line} card={c} />)}
-                <StationsNearby stations={stations} />
+                {show !== 'train' && <>
+                  {stops && !stops.length && <p className="empty">No bus stops within 400 m.</p>}
+                  {cards.length > 0 && <h4 className="sec"><Bus size={15} aria-hidden="true" /> Buses near you</h4>}
+                  {(show === 'all' && !allBuses ? cards.slice(0, 4) : cards).map((c) => <CardView key={c.line} card={c} />)}
+                  {show === 'all' && cards.length > 4 && (
+                    <button className="showall" onClick={() => setAllBuses(!allBuses)}>{allBuses ? 'Show fewer buses' : `Show all ${cards.length} buses near you`}</button>
+                  )}
+                </>}
+                {show !== 'bus' && <>
+                  <StationsNearby stations={stations} limit={show === 'train' ? 4 : 2} />
+                  {stops && !stations.length && show === 'train' && <p className="empty">No train stations within 800 m. Plan a journey and Busline will find the nearest one worth walking to.</p>}
+                  {stops && <LineStatusStrip />}
+                </>}
                 <QuickPanel data={data} nearbyLines={nearbyLines} />
               </>
             )}

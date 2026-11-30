@@ -53,6 +53,8 @@ export interface BusLeg {
   m?: string; entry: number; exit: number;
   /** TfL direction of the pattern (outbound/inbound): picks the right platform */
   dir: string;
+  /** trains: names of the stops after you get off, to recognise trains going your way */
+  ahead?: string[];
   board: number; alight: number; // stop indices
   stops: number[];               // every stop ridden through, board → alight
   wait: number; ride: number; start: number; headway: number;
