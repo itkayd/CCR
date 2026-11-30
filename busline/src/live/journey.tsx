@@ -118,7 +118,7 @@ const normStation = (s: string) => s.toLowerCase().replace(/['’]/g, '').replac
 /** Departures for this leg's line going your way: TfL's direction where it gives one, else a
  *  train whose destination (or calling points) is where you get off or beyond. */
 function pickArrivals(all: LiveArr[], l: ULeg): LiveArr[] {
-  const same = all.filter((a) => a.line === l.line && a.status !== 'Cancelled');
+  const same = all.filter((a) => a.line === l.line && a.status !== 'Cancelled' && a.status !== 'Not stopping');
   if (!railMeta(l.line) || isTram(l.line)) return same;
   const byDir = same.filter((a) => a.dir && a.dir === l.dir);
   if (byDir.length) return byDir;
@@ -131,7 +131,7 @@ function pickArrivals(all: LiveArr[], l: ULeg): LiveArr[] {
 }
 /** Live platform for a train leg ("Northbound - Platform 3"), if TfL publishes one. */
 function usePlatform(l: ULeg | undefined, on: boolean) {
-  const [p, setP] = useState<{ platform: string | null; eta: number | null; dest: string; status: string | null; sched: string | null } | null | undefined>(undefined);
+  const [p, setP] = useState<{ platform: string | null; eta: number | null; dest: string; status: string | null; sched: string | null; board: BoardRow[] } | null | undefined>(undefined);
   useEffect(() => {
     if (!on || !l || !isRail(l.line) || !l.from.id) return;
     let live = true;
@@ -143,12 +143,68 @@ function usePlatform(l: ULeg | undefined, on: boolean) {
       const next = xs.find((a) => a.eta >= reach) ?? xs[0];
       // platforms rarely change by train: borrow one from another train going the same way
       const plat = next?.platform ?? xs.find((a) => a.platform)?.platform ?? null;
-      setP(next ? { platform: plat, eta: next.eta, dest: next.dest, status: next.status ?? null, sched: next.sched ?? null } : null);
+      const board = departureBoard(d.arrivals ?? [], l, next, reach);
+      setP(next ? { platform: plat, eta: next.eta, dest: next.dest, status: next.status ?? null, sched: next.sched ?? null, board } : board.length ? { platform: null, eta: null, dest: '', status: null, sched: null, board } : null);
     }).catch(() => live && setP(null));
     return () => { live = false; };
   }, [on, l?.from.id, l?.line, l?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
   return p;
 }
+// ---------------------------------------------------------------- departure board for a leg
+/** Every departure on this line from your station, marked: your train, also works, too early
+ *  to catch, not your train (goes elsewhere), doesn't stop here, cancelled. Nothing is hidden. */
+type BoardKind = 'yours' | 'also' | 'early' | 'other' | 'nostop' | 'cancelled';
+interface BoardRow { a: LiveArr; kind: BoardKind }
+function departureBoard(all: LiveArr[], l: ULeg, next: LiveArr | undefined, reach: number): BoardRow[] {
+  const ours = new Set(pickArrivals(all, l));
+  // trains going the other way on the Tube only matter as context; keep this line, this station
+  const rows = all.filter((a) => a.line === l.line && a.eta >= -30).slice(0, 40).map((a): BoardRow => {
+    if (a.status === 'Cancelled') return { a, kind: 'cancelled' };
+    if (a.status === 'Not stopping') return { a, kind: 'nostop' };
+    if (!ours.has(a)) return { a, kind: 'other' };
+    if (a === next) return { a, kind: 'yours' };
+    return { a, kind: a.eta < reach ? 'early' : 'also' };
+  });
+  // the Tube lists both directions: drop the far side once there are enough of ours
+  return rows.filter((r) => !(r.kind === 'other' && r.a.dir && r.a.dir !== l.dir && rows.filter((x) => x.kind !== 'other').length >= 3));
+}
+const BOARD_LABEL: Record<BoardKind, string> = {
+  yours: 'Your train', also: 'Also works', early: 'Too soon to reach', other: 'Not your train', nostop: 'Doesn’t stop here', cancelled: 'Cancelled',
+};
+function DepartureBoard({ rows, l }: { rows: BoardRow[]; l: ULeg }) {
+  const [all, setAll] = useState(false);
+  if (!rows.length) return null;
+  // always include your train (and the one after) even at a busy station
+  const yi = rows.findIndex((r) => r.kind === 'yours');
+  const shown = all ? rows.slice(0, 14) : rows.slice(0, Math.max(5, yi + 2));
+  return (
+    <details className="depboard">
+      <summary>Departures on the {railMeta(l.line) && !isTram(l.line) ? lineName(l.line!) : 'line'} from {l.from.name}</summary>
+      <ul>
+        {shown.map((r, k) => {
+          const grey = r.kind !== 'yours' && r.kind !== 'also';
+          const why = r.kind === 'other' ? `doesn’t call at ${l.to.name}` : r.kind === 'early' ? 'leaves before you get there' : '';
+          return (
+            <li key={k} className={`dep ${r.kind}${grey ? ' grey' : ''}`}>
+              <span className="dep-time">{r.a.sched ? time(new Date(r.a.sched)) : r.a.eta < 60 ? 'Due' : `${Math.floor(r.a.eta / 60)} min`}</span>
+              <span className="dep-main">
+                <b>{r.a.dest || l.towards}</b>
+                <small><span className={`dep-tag ${r.kind}`}>{BOARD_LABEL[r.kind]}</span>{why ? <><span className="dot" aria-hidden="true" />{why}</> : ''}{r.a.status && !grey ? <><span className="dot" aria-hidden="true" /><TrainStatus status={r.a.status} /></> : ''}</small>
+              </span>
+              <span className="dep-right">
+                {r.a.platform ? <span className={`platchip${grey ? ' quiet' : ''}`}>{`Plat. ${r.a.platform.replace(/^.*Platform\s*/i, '')}`}</span> : <span className="platchip quiet">Plat. TBC</span>}
+                {r.kind !== 'cancelled' && <small>{r.a.eta < 60 ? 'due' : `in ${Math.floor(r.a.eta / 60)} min`}</small>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > shown.length && !all && <button className="st-more" onClick={() => setAll(!all)}>All departures ({Math.min(14, rows.length)})</button>}
+      {all && <button className="st-more" onClick={() => setAll(false)}>Show fewer</button>}
+    </details>
+  );
+}
+
 /** "On time" (green), "Delayed" / "Expected 21:27" / "Cancelled" (red). */
 function TrainStatus({ status, sched }: { status?: string | null; sched?: string | null }) {
   if (!status) return null;
@@ -158,14 +214,18 @@ function TrainStatus({ status, sched }: { status?: string | null; sched?: string
 function PlatformLine({ l }: { l: ULeg }) {
   const p = usePlatform(l, true);
   if (p === undefined) return <span className="platform muted">Checking the platform…</span>;
-  if (p?.platform) return (
+  const board = p?.board ?? [];
+  let head: React.ReactNode;
+  if (p?.platform) head = (
     <span className="platform"><span className="platchip">{`Plat. ${p.platform.replace(/^.*Platform\s*/i, '')}`}</span>{/^(\w+bound)/i.exec(p.platform)?.[1] && <span className="muted">{/^(\w+bound)/i.exec(p.platform)![1]}</span>}
       <TrainStatus status={p.status} sched={p.sched} />
       {p.eta !== null && p.eta < 3600 ? <span className="muted"><LiveIcon /> {p.eta < 60 ? 'due' : `in ${Math.floor(p.eta / 60)} min`}</span> : ''}
     </span>
   );
-  if (p) return <span className="platform"><TrainStatus status={p.status} sched={p.sched} /><span className="muted">Platform not announced yet: it shows on the boards shortly before the train</span></span>;
-  return <span className="platform muted">{l.m === 'national-rail' ? 'National Rail platform shows on the station boards' : 'Platform shows on the station boards'}: look for <b>{l.towards}</b></span>;
+  else if (p && p.eta !== null) head = <span className="platform"><TrainStatus status={p.status} sched={p.sched} /><span className="muted">Platform not announced yet: it shows on the boards shortly before the train</span></span>;
+  else if (board.length) head = <span className="platform muted">None of the trains listed right now go to {l.to.name}: check the boards for <b>{l.towards}</b></span>;
+  else head = <span className="platform muted">{l.m === 'national-rail' ? 'National Rail platform shows on the station boards' : 'Platform shows on the station boards'}: look for <b>{l.towards}</b></span>;
+  return <>{head}<DepartureBoard rows={board} l={l} /></>;
 }
 const ModeIcon = ({ line, size = 15 }: { line: string | null; size?: number }) => {
   const m = railMeta(line)?.mode;

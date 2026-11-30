@@ -45,7 +45,7 @@ export async function tflDepartures(stop: string, line: string): Promise<RailDep
         status: TFL_STATUS[d.departureStatus ?? ''] ?? null,
       };
     })
-    .filter((d) => d.eta > -60 && d.status !== 'Not stopping')
+    .filter((d) => d.eta > -60)
     .sort((a, b) => a.eta - b.eta)
     .slice(0, 30);
 }

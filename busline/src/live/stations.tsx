@@ -18,15 +18,20 @@ const needsLines = (lines: string[]) => lines.filter((l) => { const m = railMeta
 const bound = (p: string | null) => (p ? /^(\w+bound)/i.exec(p)?.[1] ?? '' : '');
 const platShort = (p: string) => `Plat. ${p.replace(/^.*Platform\s*/i, '')}`;
 
-interface Row { line: LineMeta; platform: string | null; dest: string; etas: number[]; status: string | null; sched: string | null }
+interface Row { line: LineMeta; platform: string | null; dest: string; etas: number[]; status: string | null; sched: string | null; /** shown greyed: cancelled or not stopping here */ grey?: string }
 
 function rowsFor(st: NearbyStation, arrivals: Arrival[]): Row[] {
   const ids = new Set(st.ids);
   const groups = new Map<string, Row>();
   for (const a of arrivals) {
-    if (!ids.has(a.stop) || a.status === 'Cancelled') continue;
+    if (!ids.has(a.stop)) continue;
     const line = railMeta(a.line);
     if (!line || line.mode === 'tram') continue;
+    // never hide a train people can see on the board: show it greyed, with why
+    if (a.status === 'Cancelled' || a.status === 'Not stopping') {
+      groups.set(`x|${a.line}|${a.dest}|${a.sched ?? a.at}`, { line, platform: a.platform ?? null, dest: a.dest, etas: [a.eta], status: a.status, sched: a.sched ?? null, grey: a.status === 'Cancelled' ? 'Cancelled' : 'Doesn’t stop here' });
+      continue;
+    }
     // one row per line + destination (+ platform); platforms borrowed within the group
     const k = `${a.line}|${a.dest}|${a.platform ?? ''}`;
     const g = groups.get(k) ?? groups.set(k, { line, platform: a.platform ?? null, dest: a.dest, etas: [], status: a.status ?? null, sched: a.sched ?? null }).get(k)!;
@@ -52,11 +57,11 @@ function StationCard({ st, arrivals }: { st: NearbyStation; arrivals: Arrival[] 
         {lines.map((l) => <span key={l.id} className="cbadge rail" style={{ background: l.colour, color: l.ink }}>{l.short}</span>)}
       </div>
       {shown.map((r, k) => (
-        <div key={k} className="st-row">
+        <div key={k} className={`st-row${r.grey ? ' grey' : ''}`}>
           <span className="st-rail" style={{ background: r.line.colour }} aria-hidden="true" />
           <span className="st-text">
             <b>{r.dest || r.line.name}</b>
-            <small>{r.line.short}{bound(r.platform) ? <><span className="dot" aria-hidden="true" />{bound(r.platform)}</> : ''}{r.sched ? <><span className="dot" aria-hidden="true" />{hhmm(r.sched)}</> : ''}{r.status ? <>{'\u00a0'}<span className={`tstatus${r.status === 'On time' ? '' : ' bad'}`}>{r.status}</span></> : ''}</small>
+            <small>{r.line.short}{bound(r.platform) ? <><span className="dot" aria-hidden="true" />{bound(r.platform)}</> : ''}{r.sched ? <><span className="dot" aria-hidden="true" />{hhmm(r.sched)}</> : ''}{r.grey ? <>{'\u00a0'}<span className="greytag">{r.grey}</span></> : r.status ? <>{'\u00a0'}<span className={`tstatus${r.status === 'On time' ? '' : ' bad'}`}>{r.status}</span></> : ''}</small>
           </span>
           <span className="st-right">
             <span className="st-eta"><LiveIcon /><b>{r.etas.map(fmt).join(', ')}</b>{r.etas[0] >= 60 && <small>min</small>}</span>

@@ -26,8 +26,15 @@ function compact(r: Router, plans: Plan[]): StopTable {
   // trains: the stations beyond where you get off (a train to any of them goes your way)
   for (const p of plans) for (const l of p.legs) {
     if (l.mode !== 'bus' || !l.m || l.m === 'tram') continue;
-    const P = r.net.patterns[l.pattern], i = P.s.indexOf(l.alight, P.s.indexOf(l.board) + 1);
-    l.ahead = i >= 0 ? P.s.slice(i + 1).map((s) => st.name[s]) : [];
+    // every branch of the line that calls at your stop then where you get off: a train to
+    // any station after that, on any of those branches, takes you there
+    const ahead = new Set<string>();
+    for (const P of r.net.patterns) {
+      if (P.r !== l.route) continue;
+      const bi = P.s.indexOf(l.board), i = bi < 0 ? -1 : P.s.indexOf(l.alight, bi + 1);
+      if (i >= 0) for (const s of P.s.slice(i + 1)) ahead.add(st.name[s]);
+    }
+    l.ahead = [...ahead];
   }
   for (const p of plans) for (const l of p.legs) {
     if (l.mode === 'bus') { l.stops = l.stops.map((s) => remap.get(s)!); l.board = remap.get(l.board)!; l.alight = remap.get(l.alight)!; }
