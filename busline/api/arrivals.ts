@@ -37,7 +37,9 @@ export async function GET(request: Request): Promise<Response> {
   const seen = new Set<string>();
   const deps = depResults.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
     .filter((d) => { const k = `${d.line}|${d.dest}|${d.sched ?? d.at}`; if (seen.has(k)) return false; seen.add(k); return true; });
-  const covered = new Set(deps.map((d) => `${d.stop}|${d.line}`));
+  // lines the departures feed covers replace TfL's plain predictions at every rail code asked for
+  // (that feed repeats each Elizabeth line train many times under a station's second code)
+  const coveredLines = new Set(deps.map((d) => d.line));
   const results = await arrP;
   const arrivals = results
     .flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
@@ -53,7 +55,7 @@ export async function GET(request: Request): Promise<Response> {
       at: a.expectedArrival,
       vehicle: a.vehicleId,
     }))
-    .filter((a) => !covered.has(`${a.stop}|${a.line}`))
+    .filter((a) => !(a.stop.startsWith('910G') && coveredLines.has(a.line)))
     .concat(deps as never[])
     .sort((a, b) => a.eta - b.eta);
   const failed = results.filter((r) => r.status === 'rejected').length + depResults.filter((r) => r.status === 'rejected').length;
